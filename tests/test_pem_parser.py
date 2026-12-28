@@ -51,3 +51,46 @@ def test_cert_display_fields(chain_pems):
     d = cert_display(leaf)
     assert d["cn"] == "test.example.com"
     assert d["not_before"] and d["not_after"] and d["issuer"]
+
+
+# ---- 证书链检查 ----
+from src.pem_parser import check_chain
+
+
+def _leaf(ca_pems):
+    return load_certificates(ca_pems["leaf_pem"])[0]
+
+
+def _load_list(pem):
+    return load_certificates(pem)
+
+
+def test_chain_full_ok(chain_pems):
+    r = check_chain(_leaf(chain_pems), _load_list(chain_pems["ca_pem"]))
+    assert r.ok and not r.errors and not r.warnings
+    assert len(r.chain) == 3  # leaf -> intermediate -> root
+
+
+def test_chain_missing_root_warns(chain_pems):
+    r = check_chain(_leaf(chain_pems), _load_list(chain_pems["int_pem"]))
+    assert not r.errors
+    assert any("未提供根证书" in w for w in r.warnings)
+
+
+def test_chain_broken_names_match_sig_fails(chain_pems):
+    # 干扰链的中间 CA 与主链中间 CA 同 CN，但密钥不同 → 名字匹配、签名不符
+    r = check_chain(_leaf(chain_pems), _load_list(chain_pems["other_int_pem"]))
+    assert any("断链" in e or "签名" in e for e in r.errors)
+    assert not r.ok
+
+
+def test_chain_no_ca_at_all(chain_pems):
+    r = check_chain(_leaf(chain_pems), [])
+    assert any("不配套" in e for e in r.errors)
+
+
+def test_chain_duplicate_leaf_warning(chain_pems):
+    ca_pems = chain_pems["leaf_pem"] + chain_pems["ca_pem"]
+    r = check_chain(_leaf(chain_pems), _load_list(ca_pems))
+    assert any("重复" in w for w in r.warnings)
+    assert not r.errors
