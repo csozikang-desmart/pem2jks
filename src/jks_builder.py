@@ -4,14 +4,22 @@ import subprocess
 import tempfile
 
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.serialization import pkcs12
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.serialization import PrivateFormat, pkcs12
 
 KEYTOOL_TIMEOUT = 60  # 秒
 
 
 class JksBuildError(Exception):
     """生成 JKS 过程中可向用户展示的错误。"""
+
+
+def _legacy_p12_encryption(password: bytes):
+    """legacy PBESv1（3DES + HMAC-SHA1）：Java 8 与 Java 17 的 keytool 都能读取。"""
+    return (PrivateFormat.PKCS12.encryption_builder()
+            .key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC)
+            .hmac_hash(hashes.SHA1())
+            .build(password))
 
 
 def _run_keytool(args: list[str]) -> subprocess.CompletedProcess:
@@ -36,7 +44,7 @@ def build_jks(cert_pem: bytes, key_pem: bytes, ca_pem: bytes | None,
 
     p12_bytes = pkcs12.serialize_key_and_certificates(
         alias.encode("utf-8"), key, cert, cas,
-        encryption_algorithm=serialization.BestAvailableEncryption(storepass.encode("utf-8")),
+        encryption_algorithm=_legacy_p12_encryption(storepass.encode("utf-8")),
     )
 
     tmp_fd, tmp_path = tempfile.mkstemp(suffix=".p12")
