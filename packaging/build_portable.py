@@ -102,6 +102,8 @@ def main() -> None:
         f.write(RUN_BAT)
     shutil.copy2(os.path.join(ROOT, "packaging", "README.txt"),
                  os.path.join(BUILD, "README.txt"))
+    shutil.copy2(os.path.join(ROOT, "packaging", "THIRD_PARTY_LICENSES.txt"),
+                 os.path.join(BUILD, "THIRD_PARTY_LICENSES.txt"))
 
     # 6. 打 zip（顶层目录 pem2jks-portable/）
     os.makedirs(DIST, exist_ok=True)

@@ -65,7 +65,7 @@ def _run_flow(work, prepend_path, keytool_check, label):
     res = json.loads(line[len("RESULT:"):])
     print(f"[{label}] 环境栏: {res['env_text']}")
     print(f"[{label}] 按钮可用={res['enabled']} JKS存在={res['jks']}")
-    ok = bool(res["env_ok"] and res["jks"])
+    ok = bool(res["env_ok"] and res["jks"] and res["enabled"])
     r = subprocess.run([keytool_check, "-list", "-keystore", out,
                         "-storepass", "storepass1"],
                        capture_output=True, timeout=60)
@@ -95,12 +95,18 @@ def main() -> int:
         with open(os.path.join(pkg, "key.pem"), "wb") as f:
             f.write(_key_pem(leaf_key))
         ok = True
-        if os.path.exists(JAVA8_KEYTOOL):
+        java8_ran = os.path.exists(JAVA8_KEYTOOL)
+        if java8_ran:
             ok = _run_flow(pkg, JAVA8_BIN, JAVA8_KEYTOOL, "java8") and ok
         else:
             print("本机未找到 Java 8，跳过 java8 场景")
         ok = _run_flow(pkg, "", "keytool", "default") and ok
-        print("验证结果:", "全部通过" if ok else "存在失败")
+        if not ok:
+            print("验证结果: 存在失败")
+        elif java8_ran:
+            print("验证结果: 全部通过")
+        else:
+            print("验证结果: 部分验证（未找到 Java 8，跳过 java8 场景）")
         return 0 if ok else 1
     finally:
         shutil.rmtree(work, ignore_errors=True)

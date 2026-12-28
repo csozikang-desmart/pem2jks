@@ -1,4 +1,5 @@
 """运行环境检查：Java (keytool) >= 8 与 Python >= 3.9。"""
+import os
 import re
 import shutil
 import subprocess
@@ -47,7 +48,9 @@ def check_environment() -> EnvInfo:
     else:
         try:
             proc = subprocess.run(
-                [kt, "-J-version"], capture_output=True, timeout=KEYTOOL_TIMEOUT)
+                [kt, "-J-version"], capture_output=True, timeout=KEYTOOL_TIMEOUT,
+                creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                               if os.name == "nt" else 0))
             ver = parse_java_version(
                 (proc.stdout + proc.stderr).decode("utf-8", errors="replace"))
             info.java_version = ver

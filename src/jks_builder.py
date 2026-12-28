@@ -25,7 +25,8 @@ def _legacy_p12_encryption(password: bytes):
 def _run_keytool(args: list[str]) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
-            ["keytool", *args], capture_output=True, timeout=KEYTOOL_TIMEOUT)
+            ["keytool", *args], capture_output=True, timeout=KEYTOOL_TIMEOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except FileNotFoundError as e:
         raise JksBuildError("未找到 keytool，请确认本机已安装 Java (JDK) 并加入 PATH") from e
     except subprocess.TimeoutExpired as e:
@@ -60,8 +61,13 @@ def build_jks(cert_pem: bytes, key_pem: bytes, ca_pem: bytes | None,
             "-alias", alias,
         ])
         if proc.returncode != 0:
-            msg = (proc.stdout + proc.stderr).decode("utf-8", errors="replace").strip()
-            raise JksBuildError(f"keytool 转换失败：{msg}")
+            # 中文 Windows 下 keytool 输出为 GBK；非 GBK 环境回退 UTF-8
+            raw = proc.stdout + proc.stderr
+            try:
+                msg = raw.decode("gbk")
+            except UnicodeDecodeError:
+                msg = raw.decode("utf-8", errors="replace")
+            raise JksBuildError(f"keytool 转换失败：{msg.strip()}")
         verify_jks(out_path, storepass)
     finally:
         if os.path.exists(tmp_path):
