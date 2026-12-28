@@ -38,4 +38,5 @@ QPushButton#generate:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
 QPushButton#openFolder { background: #10B981; }
 QPushButton#openFolder:hover { background: #059669; }
 QFrame#separator { background: rgba(37, 99, 235, 0.12); max-height: 1px; border: none; }
+#envLabel { font-size: 12px; }
 """

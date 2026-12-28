@@ -79,3 +79,37 @@ def test_broken_chain_in_cert_file_blocks(qapp, style, chain_pems, tmp_path):
     texts = [l.text() for l in w._status_labels]
     assert any(("断链" in t or "不配套" in t) and "签名校验失败" in t for t in texts), texts
     assert not w.btn_generate.isEnabled()
+
+
+# ---- 环境检查 GUI 集成 ----
+from src.env_check import EnvInfo
+
+
+def test_env_ok_displayed(qapp, style, monkeypatch):
+    monkeypatch.setattr("src.main.check_environment", lambda: EnvInfo(
+        java_ok=True, java_version="1.8.0_332", keytool_path="keytool",
+        python_ok=True, python_version="3.11.5"))
+    w = MainWindow()
+    assert "环境检查" in w.env_label.text()
+    assert "Java 1.8.0_332" in w.env_label.text()
+    assert "✓" in w.env_label.text()
+    assert w._env_ok
+
+
+def test_env_failure_blocks_generate(qapp, style, chain_pems, monkeypatch, tmp_path):
+    monkeypatch.setattr("src.main.check_environment", lambda: EnvInfo(
+        java_ok=False, java_version="", keytool_path="",
+        python_ok=True, python_version="3.11.5",
+        errors=["未找到 keytool：请安装 Java 8 及以上版本并加入 PATH"]))
+    w = MainWindow()
+    assert "未找到 keytool" in w.env_label.text()
+    assert not w._env_ok
+    cert = tmp_path / "cert.pem"
+    cert.write_bytes(chain_pems["leaf_pem"])
+    key = tmp_path / "key.pem"
+    key.write_bytes(chain_pems["leaf_key_pem"])
+    w.row_cert.edit.setText(str(cert))
+    w.row_key.edit.setText(str(key))
+    w.store_pass.setText("storepass1")
+    w.store_pass2.setText("storepass1")
+    assert not w.btn_generate.isEnabled()

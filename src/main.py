@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 from cryptography.hazmat.primitives import serialization
 
 from src.jks_builder import JksBuildError, build_jks
+from src.env_check import check_environment
 from src.pem_parser import (
     cert_display, check_chain, key_matches_cert, load_certificates, load_private_key)
 from src.styles import QSS
@@ -76,6 +77,9 @@ class MainWindow(QMainWindow):
         self._default_alias = ""
         self._keyfile_locked = False  # 当前私钥文件已加密、需输入文件密码
         self._build_ui()
+        self._env = check_environment()
+        self._env_ok = self._env.java_ok and self._env.python_ok
+        self._show_env()
 
     # ---------- UI 构建 ----------
     def _build_ui(self):
@@ -145,6 +149,11 @@ class MainWindow(QMainWindow):
         key_lay, self.key_pass, self.key_pass2 = self._password_row("私钥密码（留空同 Keystore）")
         form.addLayout(key_lay)
 
+        self.env_label = QLabel()
+        self.env_label.setObjectName("envLabel")
+        self.env_label.setWordWrap(True)
+        form.addWidget(self.env_label)
+
         self.status_box = QVBoxLayout()
         form.addLayout(self.status_box)
 
@@ -186,6 +195,17 @@ class MainWindow(QMainWindow):
         p2.setPlaceholderText("确认密码")
         lay.addWidget(p1, 1); lay.addWidget(p2, 1)
         return lay, p1, p2
+
+    def _show_env(self):
+        """常驻显示环境检查结果：满足绿字，不满足红字。"""
+        e = self._env
+        if self._env_ok:
+            self.env_label.setText(
+                f"环境检查：Java {e.java_version} ✓ · Python {e.python_version} ✓")
+            self.env_label.setStyleSheet(f"color: {COLOR_OK}; font-size: 12px;")
+        else:
+            self.env_label.setText("环境检查：" + "；".join(e.errors))
+            self.env_label.setStyleSheet(f"color: {COLOR_ERR}; font-size: 12px;")
 
     # ---------- 校验 ----------
     def _read(self, path):
@@ -296,7 +316,8 @@ class MainWindow(QMainWindow):
         ready = bool(cert_pem and key_pem and not errors
                      and bool(storepass) and storepass == self.store_pass2.text()
                      and (not keypass or keypass == self.key_pass2.text())
-                     and (not self._keyfile_locked or bool(self.keyfile_pass.text())))
+                     and (not self._keyfile_locked or bool(self.keyfile_pass.text()))
+                     and self._env_ok)
         self.btn_generate.setEnabled(ready)
 
     # ---------- 生成 ----------
