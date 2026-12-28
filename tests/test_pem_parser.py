@@ -73,7 +73,7 @@ def test_chain_full_ok(chain_pems):
 
 def test_chain_missing_root_warns(chain_pems):
     r = check_chain(_leaf(chain_pems), _load_list(chain_pems["int_pem"]))
-    assert not r.errors
+    assert r.ok and not r.errors and r.warnings
     assert any("未提供根证书" in w for w in r.warnings)
 
 

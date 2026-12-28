@@ -97,28 +97,35 @@ def check_chain(leaf_cert, ca_certs) -> CheckResult:
             try:
                 current.verify_directly_issued_by(current)
             except (InvalidSignature, ValueError):
-                pass
+                result.warnings.append("根证书自签名校验失败")
             break  # 已到根（或自签名异常，按链尾处理）
         candidates = [c for c in pool if c.subject == current.issuer]
         if not candidates:
             if current is leaf_cert:
                 result.errors.append(
                     f"CA 链与证书不配套：找不到由「{current.issuer.rfc4514_string()}」签发的上级证书")
+                result.ok = False
             else:
+                # warnings 仅提示，不置 ok=False
                 result.warnings.append(
                     f"未提供根证书：链条止于中间 CA「{_cn(current)}」，如需完整链请补充根证书")
-            result.ok = False
             break
-        issuer = candidates[0]
-        try:
-            _verify_issued_by(current, issuer)
-        except InvalidSignature:
+        # 遍历全部同名候选签发者，任一验签通过即接入链条
+        chosen = None
+        for issuer in candidates:
+            try:
+                if _verify_issued_by(current, issuer):
+                    chosen = issuer
+                    break
+            except InvalidSignature:
+                continue
+        if chosen is None:
             result.errors.append(
-                f"CA 链断链：「{_cn(issuer)}」与「{_cn(current)}」名字匹配但签名校验失败")
+                f"CA 链断链：「{current.issuer.rfc4514_string()}」与「{_cn(current)}」名字匹配但签名校验失败")
             result.ok = False
             break
-        pool.remove(issuer)
-        chain.append(issuer)
+        pool.remove(chosen)
+        chain.append(chosen)
     result.chain = chain
     # 剩余未接入链条的证书给出提示
     for extra in pool:
