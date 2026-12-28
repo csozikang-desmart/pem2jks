@@ -42,6 +42,7 @@ class FileRow(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lab = QLabel(title)
+        lab.setObjectName("cardLabel")
         lab.setMinimumWidth(110)
         self.edit = QLineEdit()
         self.edit.setReadOnly(True)
@@ -70,7 +71,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("PEM → JKS 证书转换工具")
-        self.resize(760, 720)
+        self.resize(720, 480)
         self._status_labels: list[QLabel] = []
         self._default_alias = ""
         self._keyfile_locked = False  # 当前私钥文件已加密、需输入文件密码
@@ -82,28 +83,31 @@ class MainWindow(QMainWindow):
         central.setObjectName("central")
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(28, 24, 28, 24)
-        root.setSpacing(14)
+        root.setContentsMargins(24, 16, 24, 16)
+        root.setSpacing(8)
 
+        # 标题与副标题同行，压缩纵向空间
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
         title = QLabel("PEM → JKS 证书转换工具")
         title.setObjectName("title")
         subtitle = QLabel("校验证书与私钥匹配 · 检查证书链完整性 · 私钥密码自定义")
         subtitle.setObjectName("subtitle")
-        root.addWidget(title)
-        root.addWidget(subtitle)
+        head.addWidget(title)
+        head.addStretch(1)
+        head.addWidget(subtitle)
+        root.addLayout(head)
 
         card = QFrame()
         card.setObjectName("card")
         root.addWidget(card, 1)
         form = QVBoxLayout(card)
-        form.setContentsMargins(22, 18, 22, 18)
-        form.setSpacing(10)
+        form.setContentsMargins(18, 14, 18, 14)
+        form.setSpacing(7)
 
-        form.addWidget(self._card_label("证书文件"))
-        self.row_cert = FileRow("服务器证书", CERT_TYPES)
+        self.row_cert = FileRow("证书文件", CERT_TYPES)
         form.addWidget(self.row_cert)
 
-        form.addWidget(self._card_label("私钥文件"))
         self.row_key = FileRow("私钥文件", KEY_TYPES)
         form.addWidget(self.row_key)
 
@@ -114,7 +118,6 @@ class MainWindow(QMainWindow):
         self.keyfile_pass.setVisible(False)
         form.addWidget(self.keyfile_pass)
 
-        form.addWidget(self._card_label("CA 链文件（可选：中间证书 / 根证书）"))
         self.row_ca = FileRow("CA 链（可选）", CA_TYPES)
         form.addWidget(self.row_ca)
 
@@ -135,12 +138,11 @@ class MainWindow(QMainWindow):
         grid.addLayout(right, 2)
         form.addLayout(grid)
 
-        form.addWidget(self._card_label("Keystore 密码"))
-        store_lay, self.store_pass, self.store_pass2 = self._password_row()
+        # 密码行内联标签，各占一行
+        store_lay, self.store_pass, self.store_pass2 = self._password_row("Keystore 密码")
         form.addLayout(store_lay)
 
-        form.addWidget(self._card_label("私钥密码（留空则与 Keystore 密码一致）"))
-        key_lay, self.key_pass, self.key_pass2 = self._password_row()
+        key_lay, self.key_pass, self.key_pass2 = self._password_row("私钥密码（留空同 Keystore）")
         form.addLayout(key_lay)
 
         self.status_box = QVBoxLayout()
@@ -172,8 +174,12 @@ class MainWindow(QMainWindow):
         lab.setObjectName("cardLabel")
         return lab
 
-    def _password_row(self):
+    def _password_row(self, label_text):
         lay = QHBoxLayout()
+        lab = QLabel(label_text)
+        lab.setObjectName("cardLabel")
+        lab.setMinimumWidth(110)
+        lay.addWidget(lab)
         p1 = QLineEdit(); p1.setEchoMode(QLineEdit.Password)
         p1.setPlaceholderText("密码")
         p2 = QLineEdit(); p2.setEchoMode(QLineEdit.Password)
