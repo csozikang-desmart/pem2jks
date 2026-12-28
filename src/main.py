@@ -212,6 +212,7 @@ class MainWindow(QMainWindow):
         warnings: list[str] = []
         leaf = None
         cert_pem = key_pem = ca_pem = None
+        ca_pool = []  # 参与链路校验的 CA 证书：证书文件中的附加证书 + CA 链文件
 
         cert_path = self.row_cert.path()
         key_path = self.row_key.path()
@@ -227,8 +228,9 @@ class MainWindow(QMainWindow):
                 self._add_status(
                     f"证书：{d['cn']}（有效期 {d['not_before']} ~ {d['not_after']}）", COLOR_OK)
                 if len(certs) > 1:
-                    warnings.append(
-                        f"证书文件中还有 {len(certs) - 1} 张附加证书，仅第一张作为服务器证书")
+                    ca_pool.extend(certs[1:])
+                    self._add_status(
+                        f"证书文件中包含 {len(certs) - 1} 张 CA 证书，已解析并参与链路校验", COLOR_OK)
             except (ValueError, OSError) as e:
                 errors.append(f"证书文件解析失败：{e}")
 
@@ -264,16 +266,19 @@ class MainWindow(QMainWindow):
             except OSError as e:
                 errors.append(f"无法读取私钥文件：{e}")
 
-        if ca_path and leaf is not None:
+        if ca_path:
             try:
-                ca_pem = self._read(ca_path)
-                cr = check_chain(leaf, load_certificates(ca_pem))
-                errors.extend(cr.errors)
-                warnings.extend(cr.warnings)
-                if not cr.errors and not cr.warnings:
-                    self._add_status("证书链完整（叶子 → 中间 CA → 根）✓", COLOR_OK)
+                ca_pool.extend(load_certificates(self._read(ca_path)))
             except (ValueError, OSError) as e:
                 errors.append(f"CA 链文件解析失败：{e}")
+
+        if ca_pool and leaf is not None:
+            cr = check_chain(leaf, ca_pool)
+            errors.extend(cr.errors)
+            warnings.extend(cr.warnings)
+            if not cr.errors and not cr.warnings:
+                self._add_status(
+                    f"证书链完整（叶子 → 中间 CA → 根，共 {len(cr.chain)} 级）✓", COLOR_OK)
 
         # 密码检查
         storepass = self.store_pass.text()
@@ -316,9 +321,14 @@ class MainWindow(QMainWindow):
                     serialization.Encoding.PEM,
                     serialization.PrivateFormat.PKCS8,
                     serialization.NoEncryption())
+            # 证书文件中的附加 CA 证书 + CA 链文件，一并导入 JKS
+            cert_all = load_certificates(self._read(self.row_cert.path()))
+            ca_pem = b"".join(
+                c.public_bytes(serialization.Encoding.PEM) for c in cert_all[1:])
+            if self.row_ca.path():
+                ca_pem += self._read(self.row_ca.path())
             build_jks(self._read(self.row_cert.path()), key_pem,
-                      self._read(self.row_ca.path()) if self.row_ca.path() else None,
-                      alias, storepass, keypass, out_path)
+                      ca_pem or None, alias, storepass, keypass, out_path)
         except (JksBuildError, ValueError, OSError) as e:
             self._add_status(f"生成失败：{e}", COLOR_ERR)
             return
