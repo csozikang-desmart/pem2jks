@@ -24,3 +24,12 @@ python -m src.main
 ```bash
 python -m pytest tests -v
 ```
+
+## 打包给客户（便携版）
+
+```bash
+python packaging/build_portable.py   # 生成 dist/pem2jks-portable.zip
+python packaging/verify_portable.py  # 验证（Java 8 与默认 Java 各跑一遍）
+```
+
+便携包内置 Python 3.11 与全部依赖库，客户机只需 Java 8 及以上（keytool）。

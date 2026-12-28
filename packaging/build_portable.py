@@ -1,0 +1,121 @@
+"""构建客户交付便携包：Python 3.11 embeddable + 依赖库 + src → dist/pem2jks-portable.zip。
+
+用法：python packaging/build_portable.py
+"""
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CACHE = os.path.join(ROOT, "packaging", "cache")
+PKG_NAME = "pem2jks-portable"
+BUILD = os.path.join(ROOT, "build", PKG_NAME)
+DIST = os.path.join(ROOT, "dist")
+ZIP_OUT = os.path.join(DIST, PKG_NAME + ".zip")
+
+PY_VERSION = "3.11.5"
+EMBED_URL = (f"https://www.python.org/ftp/python/{PY_VERSION}/"
+             f"python-{PY_VERSION}-embed-amd64.zip")
+EMBED_ZIP = os.path.join(CACHE, f"python-{PY_VERSION}-embed-amd64.zip")
+WHEEL_DIR = os.path.join(CACHE, "wheels")
+PACKAGES = [
+    "PySide6-Essentials==6.12.1",
+    "shiboken6==6.12.1",
+    "cryptography==48.0.0",
+    "cffi==2.0.0",
+    "pycparser==3.0",
+]
+
+RUN_BAT = (
+    "@echo off\r\n"
+    "cd /d \"%~dp0\"\r\n"
+    "start \"\" \"%~dp0python\\pythonw.exe\" -m src.main\r\n"
+)
+
+
+def _download_embed() -> str:
+    os.makedirs(CACHE, exist_ok=True)
+    if not os.path.exists(EMBED_ZIP):
+        print("下载 Python embeddable:", EMBED_URL)
+        urllib.request.urlretrieve(EMBED_URL, EMBED_ZIP)
+    return EMBED_ZIP
+
+
+def _download_wheels() -> str:
+    os.makedirs(WHEEL_DIR, exist_ok=True)
+    existing = [f.lower() for f in os.listdir(WHEEL_DIR) if f.endswith(".whl")]
+    for pkg in PACKAGES:
+        prefix = pkg.split("==")[0].lower().replace("-", "_")
+        if any(f.startswith(prefix + "-") for f in existing):
+            continue
+        print("下载 wheel:", pkg)
+        subprocess.run(
+            [sys.executable, "-m", "pip", "download", "--only-binary", ":all:",
+             "--platform", "win_amd64", "--python-version", "311",
+             "--implementation", "cp", "--no-deps", "-d", WHEEL_DIR, pkg],
+            check=True)
+    return WHEEL_DIR
+
+
+def _extract_wheels(dst: str) -> None:
+    os.makedirs(dst, exist_ok=True)
+    for fn in os.listdir(WHEEL_DIR):
+        if fn.endswith(".whl"):
+            with zipfile.ZipFile(os.path.join(WHEEL_DIR, fn)) as z:
+                z.extractall(dst)
+
+
+def main() -> None:
+    if os.path.exists(BUILD):
+        shutil.rmtree(BUILD)
+    os.makedirs(BUILD)
+
+    embed = _download_embed()
+    _download_wheels()
+
+    # 1. Python embeddable
+    py_dir = os.path.join(BUILD, "python")
+    os.makedirs(py_dir)
+    with zipfile.ZipFile(embed) as z:
+        z.extractall(py_dir)
+
+    # 2. _pth：让内置 Python 能导入依赖库（Lib\site-packages）与应用根目录（..）
+    pth = os.path.join(py_dir, "python311._pth")
+    with open(pth, "w", encoding="utf-8") as f:
+        f.write("python311.zip\n.\n..\nLib\\site-packages\n")
+
+    # 3. 依赖库
+    _extract_wheels(os.path.join(py_dir, "Lib", "site-packages"))
+
+    # 4. 应用代码（只拷贝 .py）
+    src_dst = os.path.join(BUILD, "src")
+    os.makedirs(src_dst)
+    for fn in os.listdir(os.path.join(ROOT, "src")):
+        if fn.endswith(".py"):
+            shutil.copy2(os.path.join(ROOT, "src", fn), os.path.join(src_dst, fn))
+
+    # 5. 启动脚本与客户说明
+    with open(os.path.join(BUILD, "run.bat"), "w", encoding="ascii", newline="") as f:
+        f.write(RUN_BAT)
+    shutil.copy2(os.path.join(ROOT, "packaging", "README.txt"),
+                 os.path.join(BUILD, "README.txt"))
+
+    # 6. 打 zip（顶层目录 pem2jks-portable/）
+    os.makedirs(DIST, exist_ok=True)
+    if os.path.exists(ZIP_OUT):
+        os.remove(ZIP_OUT)
+    with zipfile.ZipFile(ZIP_OUT, "w", zipfile.ZIP_DEFLATED) as z:
+        for root_dir, _dirs, files in os.walk(BUILD):
+            for fn in files:
+                fp = os.path.join(root_dir, fn)
+                arc = os.path.join(PKG_NAME, os.path.relpath(fp, BUILD))
+                z.write(fp, arc)
+    size = os.path.getsize(ZIP_OUT) / 1024 / 1024
+    print(f"完成：{ZIP_OUT}（{size:.1f} MB）")
+
+
+if __name__ == "__main__":
+    main()

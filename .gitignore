@@ -3,3 +3,7 @@ __pycache__/
 *.jks
 *.p12
 .pytest_cache/
+.superpowers/
+build/
+dist/
+packaging/cache/
