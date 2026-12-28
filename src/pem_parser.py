@@ -33,6 +33,9 @@ def load_private_key(pem_data: bytes, password: bytes | None = None):
     try:
         return serialization.load_pem_private_key(pem_data, password=password)
     except TypeError as e:
+        # cryptography 对「密码已给出但私钥未加密」同样抛 TypeError，应忽略密码重试
+        if password is not None and "not encrypted" in str(e):
+            return serialization.load_pem_private_key(pem_data, password=None)
         raise ValueError("私钥已加密，请填写「私钥文件密码」后重试") from e
     except Exception as e:
         if password is not None:

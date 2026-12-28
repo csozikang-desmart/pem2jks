@@ -31,7 +31,7 @@ def build_jks(cert_pem: bytes, key_pem: bytes, ca_pem: bytes | None,
         key = serialization.load_pem_private_key(key_pem, password=None)
         cert = x509.load_pem_x509_certificates(cert_pem)[0]
         cas = x509.load_pem_x509_certificates(ca_pem) if ca_pem else None
-    except ValueError as e:
+    except (ValueError, TypeError) as e:
         raise JksBuildError(str(e)) from e
 
     p12_bytes = pkcs12.serialize_key_and_certificates(
@@ -57,7 +57,10 @@ def build_jks(cert_pem: bytes, key_pem: bytes, ca_pem: bytes | None,
         verify_jks(out_path, storepass)
     finally:
         if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass  # Windows 下偶发文件占用：清理失败不应把已成功的结果报成失败
     return out_path
 
 

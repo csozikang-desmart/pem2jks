@@ -19,6 +19,18 @@ def test_load_private_key_ok(chain_pems):
     assert key is not None
 
 
+def test_load_unencrypted_key_with_password_succeeds(chain_pems):
+    """未加密私钥 + 传入 password：不应报「私钥已加密」，应成功返回。"""
+    key = load_private_key(chain_pems["leaf_key_pem"], password=b"whatever")
+    assert key is not None
+
+
+def test_load_encrypted_key_with_password_succeeds(chain_pems):
+    """加密私钥 + 传入 password：直接成功，不进入「忽略密码重试」分支。"""
+    key = load_private_key(chain_pems["leaf_key_encrypted_pem"], password=b"keyfile-secret")
+    assert key is not None
+
+
 def test_load_encrypted_key_without_password_raises_hint(chain_pems):
     with pytest.raises(ValueError, match="私钥已加密"):
         load_private_key(chain_pems["leaf_key_encrypted_pem"], password=None)

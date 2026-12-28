@@ -232,6 +232,12 @@ class MainWindow(QMainWindow):
                 encrypted = _pem_key_is_encrypted(key_pem)
                 self._keyfile_locked = encrypted
                 self.keyfile_pass.setVisible(encrypted)
+                if not encrypted and self.keyfile_pass.text():
+                    # 切换为未加密私钥时清空残留的旧密码，避免后续误判
+                    # （blockSignals 防止 clear() 的 textChanged 触发 _validate 重入）
+                    self.keyfile_pass.blockSignals(True)
+                    self.keyfile_pass.clear()
+                    self.keyfile_pass.blockSignals(False)
                 if encrypted and not self.keyfile_pass.text():
                     self._add_status("私钥文件已加密，请填写「私钥文件密码」后重试", COLOR_WARN)
                 else:
