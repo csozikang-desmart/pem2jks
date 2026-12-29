@@ -1,27 +1,39 @@
-"""PEM → JKS 证书转换工具 主界面。"""
+"""PEM → JKS 证书转换工具 主界面（Tkinter，Python 标准库，无第三方 GUI 依赖）。"""
 import os
-import sys
+import tkinter as tk
+from tkinter import filedialog
 
-from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QPushButton, QVBoxLayout, QWidget,
-)
 from cryptography.hazmat.primitives import serialization
 
-from src.jks_builder import JksBuildError, build_jks
 from src.env_check import check_environment
+from src.jks_builder import JksBuildError, build_jks
 from src.pem_parser import (
     cert_display, check_chain, key_matches_cert, load_certificates, load_private_key)
-from src.styles import QSS
 
-CERT_TYPES = "证书文件 (*.pem *.crt *.cer);;所有文件 (*.*)"
-KEY_TYPES = "私钥文件 (*.pem *.key);;所有文件 (*.*)"
-CA_TYPES = "CA 链文件 (*.pem);;所有文件 (*.*)"
+CERT_TYPES = [("证书文件", "*.pem *.crt *.cer"), ("所有文件", "*.*")]
+KEY_TYPES = [("私钥文件", "*.pem *.key"), ("所有文件", "*.*")]
+CA_TYPES = [("CA 链文件", "*.pem"), ("所有文件", "*.*")]
+JKS_TYPES = [("JKS Keystore", "*.jks")]
 
 COLOR_OK = "#15803D"
 COLOR_WARN = "#B45309"
 COLOR_ERR = "#B91C1C"
 COLOR_INFO = "#0F172A"
+
+# 蓝白科技感配色
+BG_DEEP = "#0B1F3A"
+CARD_BG = "#FFFFFF"
+ACCENT = "#38BDF8"
+BLUE = "#2563EB"
+BLUE_HOVER = "#1D4ED8"
+ENTRY_BG = "#F1F5F9"
+ENTRY_BORDER = "#CBD5E1"
+BTN_LIGHT = "#E0F2FE"
+BTN_LIGHT_FG = "#0369A1"
+BTN_LIGHT_HOVER = "#BAE6FD"
+BTN_GREEN = "#10B981"
+BTN_GREEN_HOVER = "#059669"
+FONT = "Microsoft YaHei UI"
 
 
 def _pem_key_is_encrypted(pem_data: bytes) -> bool:
@@ -33,34 +45,138 @@ def _pem_key_is_encrypted(pem_data: bytes) -> bool:
         return True
 
 
-class FileRow(QWidget):
+class HeaderBar(tk.Canvas):
+    """深蓝渐变标题栏：标题与副标题同行。"""
+
+    def __init__(self, master):
+        super().__init__(master, height=56, bg=BG_DEEP, highlightthickness=0)
+        self._title = "PEM → JKS 证书转换工具"
+        self._subtitle = "校验证书与私钥匹配 · 检查证书链完整性 · 私钥密码自定义"
+        self.bind("<Configure>", lambda e: self._redraw(e.width, e.height))
+
+    def _redraw(self, width, height):
+        self.delete("all")
+        steps = max(1, width // 6)
+        r0, g0, b0 = 0x0B, 0x1F, 0x3A
+        r1, g1, b1 = 0x12, 0x3E, 0x6B
+        for i in range(steps):
+            t = i / max(1, steps - 1)
+            color = (f"#{int(r0 + (r1 - r0) * t):02x}"
+                     f"{int(g0 + (g1 - g0) * t):02x}"
+                     f"{int(b0 + (b1 - b0) * t):02x}")
+            self.create_rectangle(
+                int(i * width / steps), 0, int((i + 1) * width / steps) + 1, height,
+                outline="", fill=color)
+        self.create_text(22, height // 2, text=self._title, anchor="w",
+                         fill="#FFFFFF", font=(FONT, 15, "bold"))
+        self.create_text(width - 22, height // 2, text=self._subtitle, anchor="e",
+                         fill="#7DD3FC", font=(FONT, 9))
+
+
+class Label(tk.Label):
+    """标签：提供 text()/setText()/setVisible()，便于界面与测试脚本统一调用。"""
+
+    def text(self):
+        return self.cget("text")
+
+    def setText(self, value):
+        self.configure(text=value)
+
+    def setVisible(self, visible):
+        if visible:
+            self.grid()
+        else:
+            self.grid_remove()
+
+
+class LineEdit(tk.Entry):
+    """输入框：提供 text()/setText()/clear()/setVisible()。"""
+
+    def __init__(self, master, password=False, readonly=False, **kw):
+        self.var = tk.StringVar(master)
+        super().__init__(
+            master, textvariable=self.var,
+            show="*" if password else "",
+            bg=ENTRY_BG, fg=COLOR_INFO, relief="flat",
+            highlightthickness=1, highlightbackground=ENTRY_BORDER,
+            highlightcolor=ACCENT, insertbackground=COLOR_INFO,
+            readonlybackground=ENTRY_BG, font=(FONT, 9), **kw)
+        if readonly:
+            self.configure(state="readonly")
+
+    def text(self):
+        return self.var.get()
+
+    def setText(self, value):
+        self.var.set(str(value))
+
+    def clear(self):
+        self.var.set("")
+
+    def setVisible(self, visible):
+        if visible:
+            self.grid()
+        else:
+            self.grid_remove()
+
+
+class Button(tk.Button):
+    """按钮：提供 isEnabled()/setEnabled()/setVisible() 与悬停变色。"""
+
+    def __init__(self, master, hover_bg=None, **kw):
+        self._normal_bg = kw.get("bg")
+        self._hover_bg = hover_bg
+        kw.setdefault("font", (FONT, 9))
+        super().__init__(master, relief="flat", bd=0, cursor="hand2", **kw)
+        if hover_bg:
+            self.bind("<Enter>", self._on_enter)
+            self.bind("<Leave>", self._on_leave)
+
+    def _on_enter(self, _e):
+        if self.isEnabled():
+            self.configure(bg=self._hover_bg)
+
+    def _on_leave(self, _e):
+        if self.isEnabled():
+            self.configure(bg=self._normal_bg)
+
+    def isEnabled(self):
+        return str(self.cget("state")) != "disabled"
+
+    def setEnabled(self, enabled):
+        self.configure(state="normal" if enabled else "disabled")
+
+    def setVisible(self, visible):
+        if visible:
+            self.grid()
+        else:
+            self.grid_remove()
+
+
+class FileRow(tk.Frame):
     """文件选择行：标签 + 只读输入框 + 浏览按钮。"""
 
-    def __init__(self, title, file_types, save_mode=False, parent=None):
-        super().__init__(parent)
+    def __init__(self, master, title, file_types, save_mode=False):
+        super().__init__(master, bg=CARD_BG)
         self.file_types = file_types
         self.save_mode = save_mode
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lab = QLabel(title)
-        lab.setObjectName("cardLabel")
-        lab.setMinimumWidth(110)
-        self.edit = QLineEdit()
-        self.edit.setReadOnly(True)
-        self.edit.setPlaceholderText("点击右侧按钮选择文件" if not save_mode else "选择输出路径")
-        btn = QPushButton("浏览…")
-        btn.setObjectName("browse")
-        btn.clicked.connect(self._browse)
-        lay.addWidget(lab)
-        lay.addWidget(self.edit, 1)
-        lay.addWidget(btn)
+        Label(self, text=title, bg=CARD_BG, fg=BLUE, font=(FONT, 9, "bold"),
+              width=12, anchor="w").pack(side="left")
+        self.edit = LineEdit(self, readonly=True)
+        self.edit.pack(side="left", fill="x", expand=True, padx=(6, 8), ipady=3)
+        Button(self, text="浏览…", bg=BTN_LIGHT, fg=BTN_LIGHT_FG,
+               activebackground=BTN_LIGHT_HOVER, activeforeground=BTN_LIGHT_FG,
+               hover_bg=BTN_LIGHT_HOVER, padx=12, pady=1,
+               command=self._browse).pack(side="right")
 
     def _browse(self):
         if self.save_mode:
-            path, _ = QFileDialog.getSaveFileName(
-                self, "选择输出路径", "", self.file_types)
+            path = filedialog.asksaveasfilename(
+                parent=self, title="选择输出路径", filetypes=self.file_types,
+                defaultextension=".jks")
         else:
-            path, _ = QFileDialog.getOpenFileName(self, "选择文件", "", self.file_types)
+            path = filedialog.askopenfilename(
+                parent=self, title="选择文件", filetypes=self.file_types)
         if path:
             self.edit.setText(path)
 
@@ -68,14 +184,17 @@ class FileRow(QWidget):
         return self.edit.text().strip()
 
 
-class MainWindow(QMainWindow):
+class MainWindow(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("PEM → JKS 证书转换工具")
-        self.resize(720, 480)
-        self._status_labels: list[QLabel] = []
+        self.title("PEM → JKS 证书转换工具")
+        self.geometry("780x560")
+        self.minsize(700, 480)
+        self.configure(bg=BG_DEEP)
+        self._status_labels = []
         self._default_alias = ""
-        self._keyfile_locked = False  # 当前私钥文件已加密、需输入文件密码
+        self._keyfile_locked = False
+        self._suppress_validate = False
         self._build_ui()
         self._env = check_environment()
         self._env_ok = self._env.java_ok and self._env.python_ok
@@ -83,118 +202,107 @@ class MainWindow(QMainWindow):
 
     # ---------- UI 构建 ----------
     def _build_ui(self):
-        central = QWidget()
-        central.setObjectName("central")
-        self.setCentralWidget(central)
-        root = QVBoxLayout(central)
-        root.setContentsMargins(24, 16, 24, 16)
-        root.setSpacing(8)
+        HeaderBar(self).pack(fill="x")
+        card = tk.Frame(self, bg=CARD_BG, highlightbackground=ACCENT,
+                        highlightthickness=1)
+        card.pack(fill="both", expand=True, padx=22, pady=(10, 14))
+        form = tk.Frame(card, bg=CARD_BG)
+        form.pack(fill="both", expand=True, padx=16, pady=12)
+        form.columnconfigure(0, weight=1)
+        self._form = form
+        self._row = 0
 
-        # 标题与副标题同行，压缩纵向空间
-        head = QHBoxLayout()
-        head.setContentsMargins(0, 0, 0, 0)
-        title = QLabel("PEM → JKS 证书转换工具")
-        title.setObjectName("title")
-        subtitle = QLabel("校验证书与私钥匹配 · 检查证书链完整性 · 私钥密码自定义")
-        subtitle.setObjectName("subtitle")
-        head.addWidget(title)
-        head.addStretch(1)
-        head.addWidget(subtitle)
-        root.addLayout(head)
+        self.row_cert = FileRow(form, "证书文件", CERT_TYPES)
+        self.row_cert.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
 
-        card = QFrame()
-        card.setObjectName("card")
-        root.addWidget(card, 1)
-        form = QVBoxLayout(card)
-        form.setContentsMargins(18, 14, 18, 14)
-        form.setSpacing(7)
-
-        self.row_cert = FileRow("证书文件", CERT_TYPES)
-        form.addWidget(self.row_cert)
-
-        self.row_key = FileRow("私钥文件", KEY_TYPES)
-        form.addWidget(self.row_key)
+        self.row_key = FileRow(form, "私钥文件", KEY_TYPES)
+        self.row_key.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
 
         # 加密私钥的文件密码（默认隐藏）
-        self.keyfile_pass = QLineEdit()
-        self.keyfile_pass.setEchoMode(QLineEdit.Password)
-        self.keyfile_pass.setPlaceholderText("该私钥文件已加密，请输入其密码")
-        self.keyfile_pass.setVisible(False)
-        form.addWidget(self.keyfile_pass)
+        self.keyfile_pass = LineEdit(form, password=True)
+        self.keyfile_pass.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
+        self.keyfile_pass.grid_remove()
 
-        self.row_ca = FileRow("CA 链（可选）", CA_TYPES)
-        form.addWidget(self.row_ca)
+        self.row_ca = FileRow(form, "CA 链（可选）", CA_TYPES)
+        self.row_ca.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
 
-        sep = QFrame(); sep.setObjectName("separator"); sep.setFrameShape(QFrame.HLine)
-        form.addWidget(sep)
+        sep = tk.Frame(form, bg="#DBEAFE", height=1)
+        sep.grid(row=self._next_row(), column=0, sticky="ew", pady=4)
 
-        grid = QHBoxLayout()
-        left = QVBoxLayout()
-        left.addWidget(self._card_label("别名 Alias"))
-        self.alias_edit = QLineEdit()
-        self.alias_edit.setPlaceholderText("留空自动取证书 CN")
-        left.addWidget(self.alias_edit)
-        right = QVBoxLayout()
-        right.addWidget(self._card_label("输出路径（.jks）"))
-        self.row_out = FileRow("输出路径", "JKS Keystore (*.jks)", save_mode=True)
-        right.addWidget(self.row_out)
-        grid.addLayout(left, 1)
-        grid.addLayout(right, 2)
-        form.addLayout(grid)
+        grid_row = tk.Frame(form, bg=CARD_BG)
+        grid_row.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
+        grid_row.columnconfigure(0, weight=1)
+        grid_row.columnconfigure(1, weight=2)
 
-        # 密码行内联标签，各占一行
-        store_lay, self.store_pass, self.store_pass2 = self._password_row("Keystore 密码")
-        form.addLayout(store_lay)
+        left = tk.Frame(grid_row, bg=CARD_BG)
+        left.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        Label(left, text="别名 Alias", bg=CARD_BG, fg=BLUE, font=(FONT, 9, "bold"),
+              width=12, anchor="w").pack(side="left")
+        self.alias_edit = LineEdit(left)
+        self.alias_edit.pack(side="left", fill="x", expand=True, ipady=3)
 
-        key_lay, self.key_pass, self.key_pass2 = self._password_row("私钥密码（留空同 Keystore）")
-        form.addLayout(key_lay)
+        self.row_out = FileRow(grid_row, "输出路径", JKS_TYPES, save_mode=True)
+        self.row_out.grid(row=0, column=1, sticky="ew")
 
-        self.env_label = QLabel()
-        self.env_label.setObjectName("envLabel")
-        self.env_label.setWordWrap(True)
-        form.addWidget(self.env_label)
+        store_row, self.store_pass, self.store_pass2 = self._password_row("Keystore 密码")
+        store_row.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
 
-        self.status_box = QVBoxLayout()
-        form.addLayout(self.status_box)
+        key_row, self.key_pass, self.key_pass2 = self._password_row(
+            "私钥密码（留空同 Keystore）")
+        key_row.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
 
-        btn_row = QHBoxLayout()
-        self.btn_generate = QPushButton("校验并生成 JKS")
-        self.btn_generate.setObjectName("generate")
-        self.btn_generate.setEnabled(False)
-        self.btn_generate.clicked.connect(self._generate)
-        self.btn_open = QPushButton("打开所在文件夹")
-        self.btn_open.setObjectName("openFolder")
-        self.btn_open.setVisible(False)
-        self.btn_open.clicked.connect(self._open_folder)
-        btn_row.addWidget(self.btn_generate, 2)
-        btn_row.addWidget(self.btn_open, 1)
-        form.addLayout(btn_row)
+        self.env_label = Label(form, bg=CARD_BG, fg=COLOR_OK, font=(FONT, 8),
+                               anchor="w", justify="left", wraplength=700)
+        self.env_label.grid(row=self._next_row(), column=0, sticky="ew", pady=(4, 0))
 
-        # 信号
-        for row in (self.row_cert, self.row_key, self.row_ca, self.row_out):
-            row.edit.textChanged.connect(self._validate)
-        for w in (self.alias_edit, self.store_pass, self.store_pass2,
+        self.status_box = tk.Frame(form, bg=CARD_BG)
+        self.status_box.grid(row=self._next_row(), column=0, sticky="ew", pady=(2, 0))
+
+        btn_row = tk.Frame(form, bg=CARD_BG)
+        btn_row.grid(row=self._next_row(), column=0, sticky="ew", pady=(8, 0))
+        btn_row.columnconfigure(0, weight=2)
+        btn_row.columnconfigure(1, weight=1)
+        self.btn_generate = Button(
+            btn_row, text="校验并生成 JKS", bg=BLUE, fg="#FFFFFF",
+            activebackground=BLUE_HOVER, activeforeground="#FFFFFF",
+            hover_bg=BLUE_HOVER, font=(FONT, 11, "bold"), pady=6,
+            disabledforeground="#E2E8F0", state="disabled",
+            command=self._generate)
+        self.btn_generate.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.btn_open = Button(
+            btn_row, text="打开所在文件夹", bg=BTN_GREEN, fg="#FFFFFF",
+            activebackground=BTN_GREEN_HOVER, activeforeground="#FFFFFF",
+            hover_bg=BTN_GREEN_HOVER, pady=6, command=self._open_folder)
+        self.btn_open.grid(row=0, column=1, sticky="ew")
+        self.btn_open.grid_remove()
+
+        # 内容变化即触发实时校验
+        for w in (self.row_cert.edit, self.row_key.edit,
+                  self.row_ca.edit, self.row_out.edit,
+                  self.alias_edit, self.store_pass, self.store_pass2,
                   self.key_pass, self.key_pass2, self.keyfile_pass):
-            w.textChanged.connect(self._validate)
-        self.keyfile_pass.setVisible(False)
+            w.var.trace_add("write", self._on_change)
 
-    def _card_label(self, text):
-        lab = QLabel(text)
-        lab.setObjectName("cardLabel")
-        return lab
+    def _next_row(self) -> int:
+        r = self._row
+        self._row += 1
+        return r
 
     def _password_row(self, label_text):
-        lay = QHBoxLayout()
-        lab = QLabel(label_text)
-        lab.setObjectName("cardLabel")
-        lab.setMinimumWidth(110)
-        lay.addWidget(lab)
-        p1 = QLineEdit(); p1.setEchoMode(QLineEdit.Password)
-        p1.setPlaceholderText("密码")
-        p2 = QLineEdit(); p2.setEchoMode(QLineEdit.Password)
-        p2.setPlaceholderText("确认密码")
-        lay.addWidget(p1, 1); lay.addWidget(p2, 1)
-        return lay, p1, p2
+        row = tk.Frame(self._form, bg=CARD_BG)
+        row.columnconfigure(1, weight=1)
+        row.columnconfigure(2, weight=1)
+        Label(row, text=label_text, bg=CARD_BG, fg=BLUE, font=(FONT, 9, "bold"),
+              width=24, anchor="w").grid(row=0, column=0, sticky="w")
+        p1 = LineEdit(row, password=True)
+        p1.grid(row=0, column=1, sticky="ew", padx=(0, 8), ipady=3)
+        p2 = LineEdit(row, password=True)
+        p2.grid(row=0, column=2, sticky="ew", ipady=3)
+        return row, p1, p2
+
+    def _on_change(self, *_):
+        if not self._suppress_validate:
+            self._validate()
 
     def _show_env(self):
         """常驻显示环境检查结果：满足绿字，不满足红字。"""
@@ -202,10 +310,10 @@ class MainWindow(QMainWindow):
         if self._env_ok:
             self.env_label.setText(
                 f"环境检查：Java {e.java_version} ✓ · Python {e.python_version} ✓")
-            self.env_label.setStyleSheet(f"color: {COLOR_OK}; font-size: 12px;")
+            self.env_label.configure(fg=COLOR_OK)
         else:
             self.env_label.setText("环境检查：" + "；".join(e.errors))
-            self.env_label.setStyleSheet(f"color: {COLOR_ERR}; font-size: 12px;")
+            self.env_label.configure(fg=COLOR_ERR)
 
     # ---------- 校验 ----------
     def _read(self, path):
@@ -214,14 +322,13 @@ class MainWindow(QMainWindow):
 
     def _clear_status(self):
         for lab in self._status_labels:
-            lab.deleteLater()
+            lab.destroy()
         self._status_labels.clear()
 
     def _add_status(self, text, color):
-        lab = QLabel(text)
-        lab.setWordWrap(True)
-        lab.setStyleSheet(f"color: {color}; font-size: 13px;")
-        self.status_box.addWidget(lab)
+        lab = Label(self.status_box, bg=CARD_BG, fg=color, font=(FONT, 9),
+                    text=text, anchor="w", justify="left", wraplength=700)
+        lab.pack(anchor="w", fill="x")
         self._status_labels.append(lab)
 
     def _validate(self):
@@ -261,11 +368,10 @@ class MainWindow(QMainWindow):
                 self._keyfile_locked = encrypted
                 self.keyfile_pass.setVisible(encrypted)
                 if not encrypted and self.keyfile_pass.text():
-                    # 切换为未加密私钥时清空残留的旧密码，避免后续误判
-                    # （blockSignals 防止 clear() 的 textChanged 触发 _validate 重入）
-                    self.keyfile_pass.blockSignals(True)
-                    self.keyfile_pass.clear()
-                    self.keyfile_pass.blockSignals(False)
+                    # 切换为未加密私钥时清空残留旧密码（期间抑制校验回调重入）
+                    self._suppress_validate = True
+                    self.keyfile_pass.setText("")
+                    self._suppress_validate = False
                 if encrypted and not self.keyfile_pass.text():
                     self._add_status("私钥文件已加密，请填写「私钥文件密码」后重试", COLOR_WARN)
                 else:
@@ -365,11 +471,8 @@ class MainWindow(QMainWindow):
 
 
 def main():
-    app = QApplication(sys.argv)
-    app.setStyleSheet(QSS)
     win = MainWindow()
-    win.show()
-    sys.exit(app.exec())
+    win.mainloop()
 
 
 if __name__ == "__main__":
