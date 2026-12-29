@@ -11,7 +11,8 @@
 - 别名留空自动取证书 CN；私钥密码留空默认与 Keystore 密码一致
 
 ## 依赖
-- Python 3.11+，`pip install -r requirements.txt`
+- Python 3.11+（需带 Tkinter，Windows 官方 Python 默认自带）
+- `pip install -r requirements.txt`
 - Java JDK（keytool 在 PATH 中）
 
 ## 运行
@@ -32,4 +33,4 @@ python packaging/build_portable.py   # 生成 dist/pem2jks-portable.zip
 python packaging/verify_portable.py  # 验证（Java 8 与默认 Java 各跑一遍）
 ```
 
-便携包内置 Python 3.11 与全部依赖库，客户机需为 64 位 Windows，并已安装 Java 8 及以上（keytool）。Keystore/私钥密码仅支持 ASCII 字符（Java keytool 不支持非 ASCII 密码）。便携包根目录含 `THIRD_PARTY_LICENSES.txt`（Qt/PySide6 LGPLv3 及 Python 等第三方许可）。
+便携包内置 Python 3.11 与全部依赖库，客户机需为 64 位 Windows，并已安装 Java 8 及以上（keytool）。Keystore/私钥密码仅支持 ASCII 字符（Java keytool 不支持非 ASCII 密码）。便携包根目录含 `THIRD_PARTY_LICENSES.txt`（Tcl/Tk 及 Python 等第三方许可）。

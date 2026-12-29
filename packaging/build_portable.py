@@ -22,8 +22,6 @@ EMBED_URL = (f"https://www.python.org/ftp/python/{PY_VERSION}/"
 EMBED_ZIP = os.path.join(CACHE, f"python-{PY_VERSION}-embed-amd64.zip")
 WHEEL_DIR = os.path.join(CACHE, "wheels")
 PACKAGES = [
-    "PySide6-Essentials==6.12.1",
-    "shiboken6==6.12.1",
     "cryptography==48.0.0",
     "cffi==2.0.0",
     "pycparser==3.0",
@@ -48,8 +46,8 @@ def _download_wheels() -> str:
     os.makedirs(WHEEL_DIR, exist_ok=True)
     existing = [f.lower() for f in os.listdir(WHEEL_DIR) if f.endswith(".whl")]
     for pkg in PACKAGES:
-        prefix = pkg.split("==")[0].lower().replace("-", "_")
-        if any(f.startswith(prefix + "-") for f in existing):
+        prefix = pkg.split("==")[0].lower().replace("-", "_") + "-" + pkg.split("==")[1]
+        if any(f.startswith(prefix) for f in existing):
             continue
         print("下载 wheel:", pkg)
         subprocess.run(
@@ -62,10 +60,31 @@ def _download_wheels() -> str:
 
 def _extract_wheels(dst: str) -> None:
     os.makedirs(dst, exist_ok=True)
-    for fn in os.listdir(WHEEL_DIR):
-        if fn.endswith(".whl"):
-            with zipfile.ZipFile(os.path.join(WHEEL_DIR, fn)) as z:
-                z.extractall(dst)
+    for pkg in PACKAGES:
+        name, ver = pkg.split("==")
+        prefix = name.lower().replace("-", "_") + "-" + ver
+        matched = [f for f in os.listdir(WHEEL_DIR)
+                   if f.lower().startswith(prefix) and f.endswith(".whl")]
+        if not matched:
+            raise FileNotFoundError(f"缓存中未找到 {pkg} 的 wheel：{WHEEL_DIR}")
+        with zipfile.ZipFile(os.path.join(WHEEL_DIR, matched[0])) as z:
+            z.extractall(dst)
+
+
+def _copy_tk(py_dir: str) -> None:
+    """从构建机 Python 安装目录拷贝 Tkinter/Tcl/Tk 运行文件到 embeddable。"""
+    base = sys.base_prefix
+    dlls = os.path.join(base, "DLLs")
+    for fn in ("_tkinter.pyd", "tcl86t.dll", "tk86t.dll"):
+        src = os.path.join(dlls, fn)
+        if not os.path.exists(src):
+            raise FileNotFoundError(f"未找到 {src}：构建机需为完整 Python 安装（含 Tcl/Tk）")
+        shutil.copy2(src, os.path.join(py_dir, fn))
+    shutil.copytree(os.path.join(base, "tcl"), os.path.join(py_dir, "tcl"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(os.path.join(base, "Lib", "tkinter"),
+                    os.path.join(py_dir, "Lib", "tkinter"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
 
 
 def main() -> None:
@@ -81,11 +100,12 @@ def main() -> None:
     os.makedirs(py_dir)
     with zipfile.ZipFile(embed) as z:
         z.extractall(py_dir)
+    _copy_tk(py_dir)
 
     # 2. _pth：让内置 Python 能导入依赖库（Lib\site-packages）与应用根目录（..）
     pth = os.path.join(py_dir, "python311._pth")
     with open(pth, "w", encoding="utf-8") as f:
-        f.write("python311.zip\n.\n..\nLib\\site-packages\n")
+        f.write("python311.zip\n.\n..\nLib\nLib\\site-packages\n")
 
     # 3. 依赖库
     _extract_wheels(os.path.join(py_dir, "Lib", "site-packages"))

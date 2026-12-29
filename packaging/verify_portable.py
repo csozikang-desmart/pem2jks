@@ -24,12 +24,9 @@ JAVA8_KEYTOOL = os.path.join(JAVA8_BIN, "keytool.exe")
 
 DRIVER = r'''
 import json, os, sys
-from PySide6.QtWidgets import QApplication
 from src.main import MainWindow
-from src.styles import QSS
-app = QApplication([])
-app.setStyleSheet(QSS)
 w = MainWindow()
+w.withdraw()
 cert, key, out = sys.argv[1], sys.argv[2], sys.argv[3]
 w.row_cert.edit.setText(cert)
 w.row_key.edit.setText(key)
@@ -42,6 +39,7 @@ w._generate()
 res["status"] = [l.text() for l in w._status_labels]
 res["jks"] = os.path.exists(out)
 print("RESULT:" + json.dumps(res, ensure_ascii=True))
+w.destroy()
 '''
 
 
@@ -53,7 +51,6 @@ def _run_flow(work, prepend_path, keytool_check, label):
     env = dict(os.environ)
     if prepend_path:
         env["PATH"] = prepend_path + os.pathsep + env.get("PATH", "")
-    env["QT_QPA_PLATFORM"] = "offscreen"
     py = os.path.join(work, "python", "python.exe")
     proc = subprocess.run([py, "-c", DRIVER, cert, key, out], cwd=work, env=env,
                           capture_output=True, timeout=300)
