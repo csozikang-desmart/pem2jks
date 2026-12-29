@@ -76,3 +76,41 @@ def test_find_keytool_returns_first_existing(monkeypatch):
 def test_find_keytool_none_when_no_candidates(monkeypatch):
     monkeypatch.setattr(env_check, "_keytool_candidates", lambda: [])
     assert env_check.find_keytool() is None
+
+
+def test_bundled_java_preferred(monkeypatch):
+    """便携包内置 Java 8：优先使用内置 java.exe 执行 keytool 主类，不依赖系统 Java。"""
+    calls = []
+
+    def fake_run(cmd, *a, **k):
+        calls.append(cmd)
+        return _fake_proc(b'openjdk version "1.8.0_332"\n')
+
+    bundled = r"C:\pkg\java\bin\java.exe"
+    monkeypatch.setattr(env_check, "find_bundled_java", lambda: bundled)
+    monkeypatch.setattr(env_check, "find_keytool", lambda: None)
+    monkeypatch.setattr(env_check.subprocess, "run", fake_run)
+    info = check_environment()
+    assert info.java_ok and info.python_ok
+    assert info.java_version == "1.8.0_332"
+    assert info.keytool_path == bundled
+    assert info.errors == []
+    assert calls == [[bundled, "-version"]]
+
+
+def test_keytool_command_bundled(monkeypatch):
+    bundled = r"C:\pkg\java\bin\java.exe"
+    monkeypatch.setattr(env_check, "find_bundled_java", lambda: bundled)
+    assert env_check.keytool_command() == [bundled, "sun.security.tools.keytool.Main"]
+
+
+def test_keytool_command_external(monkeypatch):
+    monkeypatch.setattr(env_check, "find_bundled_java", lambda: None)
+    monkeypatch.setattr(env_check, "find_keytool", lambda: r"C:\jdk\bin\keytool.exe")
+    assert env_check.keytool_command() == [r"C:\jdk\bin\keytool.exe"]
+
+
+def test_keytool_command_fallback(monkeypatch):
+    monkeypatch.setattr(env_check, "find_bundled_java", lambda: None)
+    monkeypatch.setattr(env_check, "find_keytool", lambda: None)
+    assert env_check.keytool_command() == ["keytool"]

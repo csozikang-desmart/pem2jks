@@ -7,7 +7,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.serialization import PrivateFormat, pkcs12
 
-from src.env_check import find_keytool
+from src.env_check import keytool_command
 
 KEYTOOL_TIMEOUT = 60  # 秒
 
@@ -25,10 +25,10 @@ def _legacy_p12_encryption(password: bytes):
 
 
 def _run_keytool(args: list[str]) -> subprocess.CompletedProcess:
-    exe = find_keytool() or "keytool"
+    cmd = [*keytool_command(), *args]
     try:
         return subprocess.run(
-            [exe, *args], capture_output=True, timeout=KEYTOOL_TIMEOUT,
+            cmd, capture_output=True, timeout=KEYTOOL_TIMEOUT,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except FileNotFoundError as e:
         raise JksBuildError("未找到 keytool，请确认本机已安装 Java (JDK) 并加入 PATH") from e

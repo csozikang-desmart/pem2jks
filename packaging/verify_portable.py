@@ -1,7 +1,7 @@
 """验证 dist/pem2jks-portable.zip：解压到临时目录，用内置 Python 驱动 GUI 全流程。
 
 用法：python packaging/verify_portable.py
-分别在「Java 8 优先的 PATH」与「默认 PATH（Java 17）」下各跑一次。
+分别在「Java 8 优先的 PATH」「默认 PATH」「无 Java 的最小 PATH」下各跑一次。
 """
 import json
 import os
@@ -21,6 +21,7 @@ ZIP_PATH = os.path.join(ROOT, "dist", "pem2jks-portable.zip")
 PKG_NAME = "pem2jks-portable"
 JAVA8_BIN = r"C:\Program Files\ojdkbuild\java-1.8.0-openjdk-1.8.0.332-1\bin"
 JAVA8_KEYTOOL = os.path.join(JAVA8_BIN, "keytool.exe")
+MIN_PATH = r"C:\Windows\system32;C:\Windows"
 
 DRIVER = r'''
 import json, os, sys
@@ -43,14 +44,18 @@ w.destroy()
 '''
 
 
-def _run_flow(work, prepend_path, keytool_check, label):
-    """用便携包内置 Python 跑一次 GUI 全流程，再用指定 keytool 复核产物。"""
+def _run_flow(work, path_value, check_cmd, label):
+    """用便携包内置 Python 跑一次 GUI 全流程，再用指定 keytool 命令复核产物。
+
+    path_value 为 None 时沿用当前 PATH；否则把子进程 PATH 设为该值。
+    check_cmd 为字符串或列表。
+    """
     cert = os.path.join(work, "cert.pem")
     key = os.path.join(work, "key.pem")
     out = os.path.join(work, f"out_{label}.jks")
     env = dict(os.environ)
-    if prepend_path:
-        env["PATH"] = prepend_path + os.pathsep + env.get("PATH", "")
+    if path_value is not None:
+        env["PATH"] = path_value
     py = os.path.join(work, "python", "python.exe")
     proc = subprocess.run([py, "-c", DRIVER, cert, key, out], cwd=work, env=env,
                           capture_output=True, timeout=300)
@@ -63,7 +68,8 @@ def _run_flow(work, prepend_path, keytool_check, label):
     print(f"[{label}] 环境栏: {res['env_text']}")
     print(f"[{label}] 按钮可用={res['enabled']} JKS存在={res['jks']}")
     ok = bool(res["env_ok"] and res["jks"] and res["enabled"])
-    r = subprocess.run([keytool_check, "-list", "-keystore", out,
+    check = [check_cmd] if isinstance(check_cmd, str) else list(check_cmd)
+    r = subprocess.run([*check, "-list", "-keystore", out,
                         "-storepass", "storepass1"],
                        capture_output=True, timeout=60)
     print(f"[{label}] keytool 复核 rc={r.returncode}")
@@ -94,10 +100,16 @@ def main() -> int:
         ok = True
         java8_ran = os.path.exists(JAVA8_KEYTOOL)
         if java8_ran:
-            ok = _run_flow(pkg, JAVA8_BIN, JAVA8_KEYTOOL, "java8") and ok
+            ok = _run_flow(pkg, JAVA8_BIN + os.pathsep + os.environ.get("PATH", ""),
+                           JAVA8_KEYTOOL, "java8") and ok
         else:
             print("本机未找到 Java 8，跳过 java8 场景")
-        ok = _run_flow(pkg, "", "keytool", "default") and ok
+        ok = _run_flow(pkg, None, "keytool", "default") and ok
+        # 模拟客户机：PATH 中没有任何 Java（系统未安装 Java），应使用内置 Java 8
+        bundled_java = os.path.join(pkg, "java", "bin", "java.exe")
+        ok = _run_flow(pkg, MIN_PATH,
+                       [bundled_java, "sun.security.tools.keytool.Main"],
+                       "nojava") and ok
         if not ok:
             print("验证结果: 存在失败")
         elif java8_ran:

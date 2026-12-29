@@ -79,3 +79,15 @@ expat、SQLite、bzip2、xz/lzma 等按各自开源许可分发）详见 python\
 版权：Copyright (c) Eli Bendersky.
 许可：BSD 3-Clause License（SPDX: BSD-3-Clause）。
 许可全文见 python\Lib\site-packages\pycparser-3.0.dist-info\licenses\LICENSE。
+
+六、OpenJDK 8（GNU GPLv2 + Classpath Exception）
+------------------------------
+组件：内置 Java 8 运行时最小子集（java/bin/java.exe、java/bin/server/jvm.dll、
+      java/lib/rt.jar、java/lib/security/ 等），用于执行 keytool 功能。
+版权：Copyright (c) Oracle and/or its affiliates / OpenJDK contributors.
+      （ojdkbuild 构建，openjdk version "1.8.0_332"）
+许可：GNU General Public License version 2（SPDX: GPL-2.0-only），
+      并附 OpenJDK Assembly Exception（Classpath Exception）。
+许可全文见 java\LICENSE 与 java\ASSEMBLY_EXCEPTION（位于本便携包 java 目录），
+其他组件许可见 java\THIRD_PARTY_README。
+源码获取：https://hg.openjdk.org/jdk8u/jdk8u/ 或 https://github.com/ojdkbuild/ojdkbuild
