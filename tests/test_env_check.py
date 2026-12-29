@@ -30,7 +30,7 @@ def test_java_major():
 
 
 def test_check_environment_java8_ok(monkeypatch):
-    monkeypatch.setattr(env_check.shutil, "which", lambda name: r"C:\jdk8\bin\keytool.exe")
+    monkeypatch.setattr(env_check, "find_keytool", lambda: r"C:\jdk8\bin\keytool.exe")
     monkeypatch.setattr(env_check.subprocess, "run",
                         lambda *a, **k: _fake_proc(b'openjdk version "1.8.0_332"\n'))
     info = check_environment()
@@ -41,7 +41,7 @@ def test_check_environment_java8_ok(monkeypatch):
 
 
 def test_check_environment_java_too_old(monkeypatch):
-    monkeypatch.setattr(env_check.shutil, "which", lambda name: "keytool")
+    monkeypatch.setattr(env_check, "find_keytool", lambda: "keytool")
     monkeypatch.setattr(env_check.subprocess, "run",
                         lambda *a, **k: _fake_proc(b'java version "1.7.0_80"\n'))
     info = check_environment()
@@ -50,17 +50,29 @@ def test_check_environment_java_too_old(monkeypatch):
 
 
 def test_check_environment_keytool_missing(monkeypatch):
-    monkeypatch.setattr(env_check.shutil, "which", lambda name: None)
+    monkeypatch.setattr(env_check, "find_keytool", lambda: None)
     info = check_environment()
     assert not info.java_ok
     assert any("未找到 keytool" in e for e in info.errors)
 
 
 def test_check_environment_python_too_old(monkeypatch):
-    monkeypatch.setattr(env_check.shutil, "which", lambda name: "keytool")
+    monkeypatch.setattr(env_check, "find_keytool", lambda: "keytool")
     monkeypatch.setattr(env_check.subprocess, "run",
                         lambda *a, **k: _fake_proc(b'openjdk version "17.0.20"\n'))
     monkeypatch.setattr(env_check, "MIN_PYTHON", (99, 0))
     info = check_environment()
     assert not info.python_ok
     assert any("Python" in e for e in info.errors)
+
+
+def test_find_keytool_returns_first_existing(monkeypatch):
+    monkeypatch.setattr(env_check, "_keytool_candidates",
+                        lambda: ["missing.exe", "ok.exe", "later.exe"])
+    monkeypatch.setattr(env_check.os.path, "isfile", lambda p: p == "ok.exe")
+    assert env_check.find_keytool() == "ok.exe"
+
+
+def test_find_keytool_none_when_no_candidates(monkeypatch):
+    monkeypatch.setattr(env_check, "_keytool_candidates", lambda: [])
+    assert env_check.find_keytool() is None

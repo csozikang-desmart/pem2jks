@@ -87,54 +87,79 @@ def _verify_issued_by(cert, issuer) -> bool:
 def check_chain(leaf_cert, ca_certs) -> CheckResult:
     """从叶子证书逐级向上构建链。
 
+    在全部候选签发者中搜索能到达「自签名根」的完整路径并优先采用；
+    找不到完整路径时取最长路径，并按终止原因给出错误或警告：
     - issuer 名字匹配但签名校验失败 → error（断链）
     - 叶子找不到任何上级 → error（链与证书不配套）
     - 链条止于非自签名的中间 CA → warning（缺根）
     """
     result = CheckResult(ok=True)
-    chain = [leaf_cert]
     pool = list(ca_certs)
-    while True:
-        current = chain[-1]
+    leaf_der = _cert_der(leaf_cert)
+
+    def explore(current, chain, remaining):
+        """深度优先搜索全部上级路径，返回 (完整链列表, 死路列表)。
+
+        完整链 = 终止于验签通过的自签名根；死路带 reason：
+        missing（无上级）/ sigfail（同名验签失败）/ selfsigfail（根自签名校验失败）。
+        """
         if current.subject == current.issuer:
             try:
                 current.verify_directly_issued_by(current)
+                return [chain], []
             except (InvalidSignature, ValueError):
-                result.warnings.append("根证书自签名校验失败")
-            break  # 已到根（或自签名异常，按链尾处理）
-        candidates = [c for c in pool if c.subject == current.issuer]
+                return [], [{"chain": chain, "reason": "selfsigfail"}]
+        candidates = [(i, c) for i, c in enumerate(remaining)
+                      if c.subject == current.issuer]
         if not candidates:
-            if current is leaf_cert:
-                result.errors.append(
-                    f"CA 链与证书不配套：找不到由「{current.issuer.rfc4514_string()}」签发的上级证书")
-                result.ok = False
-            else:
-                # warnings 仅提示，不置 ok=False
-                result.warnings.append(
-                    f"未提供根证书：链条止于中间 CA「{_cn(current)}」，如需完整链请补充根证书")
-            break
-        # 遍历全部同名候选签发者，任一验签通过即接入链条
-        chosen = None
-        for issuer in candidates:
+            return [], [{"chain": chain, "reason": "missing"}]
+        completed, dead = [], []
+        verified = False
+        for idx, cand in candidates:
             try:
-                if _verify_issued_by(current, issuer):
-                    chosen = issuer
-                    break
+                ok = _verify_issued_by(current, cand)
             except InvalidSignature:
+                ok = False
+            if not ok:
                 continue
-        if chosen is None:
+            verified = True
+            rest = remaining[:idx] + remaining[idx + 1:]
+            comp, d = explore(cand, chain + [cand], rest)
+            completed.extend(comp)
+            dead.extend(d)
+        if not verified:
+            dead.append({"chain": chain, "reason": "sigfail"})
+        return completed, dead
+
+    completed, dead = explore(leaf_cert, [leaf_cert], pool)
+    if completed:
+        # 有完整链（到达自签名根）：采用第一条，交叉签名的多余证书不再提示
+        chain = completed[0]
+    else:
+        best = max(dead, key=lambda d: len(d["chain"]))
+        chain = best["chain"]
+        if best["reason"] == "selfsigfail":
+            result.warnings.append("根证书自签名校验失败")
+        elif best["reason"] == "sigfail":
             result.errors.append(
-                f"CA 链断链：「{current.issuer.rfc4514_string()}」与「{_cn(current)}」名字匹配但签名校验失败")
-            result.ok = False
-            break
-        pool.remove(chosen)
-        chain.append(chosen)
-    result.chain = chain
-    # 剩余未接入链条的证书给出提示
-    for extra in pool:
-        if _cert_der(extra) == _cert_der(leaf_cert):
-            result.warnings.append("CA 链中包含与叶子证书重复的证书")
+                f"CA 链断链：「{chain[-1].issuer.rfc4514_string()}」与"
+                f"「{_cn(chain[-1])}」名字匹配但签名校验失败")
+        elif len(chain) == 1:
+            result.errors.append(
+                f"CA 链与证书不配套：找不到由「{chain[-1].issuer.rfc4514_string()}」"
+                f"签发的上级证书")
         else:
+            result.warnings.append(
+                f"未提供根证书：链条止于中间 CA「{_cn(chain[-1])}」，如需完整链请补充根证书")
+    result.chain = chain
+    used = {id(c) for c in chain[1:]}
+    # 剩余未接入链条的证书给出提示（完整链场景下多余证书多为交叉签名替代证书，不提示）
+    for extra in pool:
+        if id(extra) in used:
+            continue
+        if _cert_der(extra) == leaf_der:
+            result.warnings.append("CA 链中包含与叶子证书重复的证书")
+        elif not completed:
             result.warnings.append(f"CA 链中存在未接入链条的证书：「{_cn(extra)}」")
     if result.errors:
         result.ok = False

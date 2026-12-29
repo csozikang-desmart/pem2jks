@@ -1,4 +1,5 @@
 """运行环境检查：Java (keytool) >= 8 与 Python >= 3.9。"""
+import glob
 import os
 import re
 import shutil
@@ -9,6 +10,86 @@ from dataclasses import dataclass, field
 MIN_JAVA_MAJOR = 8
 MIN_PYTHON = (3, 9)
 KEYTOOL_TIMEOUT = 15  # 秒
+
+# 常见 Java 安装目录（PATH 未配置时兜底查找 keytool.exe）
+COMMON_KEYTOOL_GLOBS = [
+    r"C:\Program Files\Java\*\bin\keytool.exe",
+    r"C:\Program Files (x86)\Java\*\bin\keytool.exe",
+    r"C:\Program Files\Eclipse Adoptium\*\bin\keytool.exe",
+    r"C:\Program Files\OpenJDK\*\bin\keytool.exe",
+    r"C:\Program Files\Microsoft\jdk*\bin\keytool.exe",
+    r"C:\Program Files\Zulu\*\bin\keytool.exe",
+    r"D:\jdk*\bin\keytool.exe",
+    r"D:\Java\*\bin\keytool.exe",
+]
+
+
+def _registry_java_homes() -> list[str]:
+    """读取 Windows 注册表中登记的 JavaHome 目录（非 Windows 或读取失败返回空）。"""
+    homes = []
+    try:
+        import winreg
+    except ImportError:
+        return homes
+    bases = [
+        r"SOFTWARE\JavaSoft\Java Runtime Environment",
+        r"SOFTWARE\JavaSoft\Java Development Kit",
+        r"SOFTWARE\JavaSoft\JRE",
+        r"SOFTWARE\JavaSoft\JDK",
+    ]
+    for base in bases:
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base) as key:
+                i = 0
+                while True:
+                    try:
+                        name = winreg.EnumKey(key, i)
+                    except OSError:
+                        break
+                    i += 1
+                    try:
+                        with winreg.OpenKey(key, name) as sub:
+                            home, _ = winreg.QueryValueEx(sub, "JavaHome")
+                            if home:
+                                homes.append(home)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return homes
+
+
+def _keytool_candidates() -> list[str]:
+    """keytool 候选路径：PATH → java 同目录 → JAVA_HOME → 注册表 → 常见安装目录。"""
+    raw = []
+    found = shutil.which("keytool")
+    if found:
+        raw.append(found)
+    java = shutil.which("java")
+    if java:
+        raw.append(os.path.join(os.path.dirname(java), "keytool.exe"))
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        raw.append(os.path.join(java_home, "bin", "keytool.exe"))
+    for home in _registry_java_homes():
+        raw.append(os.path.join(home, "bin", "keytool.exe"))
+    for pattern in COMMON_KEYTOOL_GLOBS:
+        raw.extend(sorted(glob.glob(pattern), reverse=True))
+    seen, uniq = set(), []
+    for path in raw:
+        norm = os.path.normcase(os.path.abspath(path))
+        if norm not in seen:
+            seen.add(norm)
+            uniq.append(path)
+    return uniq
+
+
+def find_keytool() -> str | None:
+    """查找本机 keytool 可执行文件（PATH、JAVA_HOME、注册表、常见目录），找不到返回 None。"""
+    for path in _keytool_candidates():
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 @dataclass
@@ -39,12 +120,14 @@ def java_major(version: str) -> int:
 
 
 def check_environment() -> EnvInfo:
-    """检查 Java（keytool 在 PATH 上且版本 >= 8）与 Python（>= 3.9）。"""
+    """检查 Java（keytool 可用且版本 >= 8）与 Python（>= 3.9）。"""
     info = EnvInfo()
-    kt = shutil.which("keytool")
+    kt = find_keytool()
     info.keytool_path = kt or ""
     if not kt:
-        info.errors.append("未找到 keytool：请安装 Java 8 及以上版本并加入 PATH")
+        info.errors.append(
+            "未找到 keytool：请安装 Java 8 及以上版本并加入 PATH"
+            "（已搜索 PATH、JAVA_HOME 与常见安装目录）")
     else:
         try:
             proc = subprocess.run(

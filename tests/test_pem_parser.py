@@ -106,3 +106,45 @@ def test_chain_duplicate_leaf_warning(chain_pems):
     r = check_chain(_leaf(chain_pems), _load_list(ca_pems))
     assert any("重复" in w for w in r.warnings)
     assert not r.errors
+
+
+def test_chain_cross_signed_prefers_self_signed_root():
+    """真实场景：证书文件带交叉签名链（交叉根 → 缺旧根），另提供自签名真根时，
+    应优先走完整链（叶子→中间→真根），不报缺根、不提示多余证书。"""
+    import datetime
+    import os
+    import sys
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+
+    sys.path.insert(0, os.path.dirname(__file__))
+    from conftest import _make_cert
+
+    real_root, real_root_key = _make_cert("R46 Root")
+    inter, inter_key = _make_cert("GCC Inter", real_root, real_root_key)
+    leaf, _ = _make_cert("cross.example.com", inter, inter_key, ca=False)
+    old_root, old_root_key = _make_cert("Old Root R3")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cross_root = (x509.CertificateBuilder()
+                  .subject_name(real_root.subject)
+                  .issuer_name(old_root.subject)
+                  .public_key(real_root_key.public_key())
+                  .serial_number(x509.random_serial_number())
+                  .not_valid_before(now - datetime.timedelta(days=1))
+                  .not_valid_after(now + datetime.timedelta(days=365))
+                  .add_extension(x509.BasicConstraints(ca=True, path_length=None),
+                                 critical=True)
+                  .sign(old_root_key, hashes.SHA256()))
+
+    # 仅交叉签名链：缺旧根（warning，不阻止）
+    r = check_chain(leaf, [inter, cross_root])
+    assert r.ok and not r.errors
+    assert any("未提供根证书" in w for w in r.warnings)
+
+    # 提供自签名真根（排在交叉根之后）：应走完整链，无任何警告
+    r = check_chain(leaf, [inter, cross_root, real_root])
+    assert r.ok and not r.errors and not r.warnings, r.warnings
+    assert len(r.chain) == 3
+    assert r.chain[-1].subject == real_root.subject
+    assert r.chain[-1].subject == r.chain[-1].issuer

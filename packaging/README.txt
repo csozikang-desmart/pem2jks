@@ -4,7 +4,8 @@ PEM → JKS 证书转换工具（便携版）使用说明
 一、运行前提
 1. 仅支持 64 位 Windows。
 2. 本机已安装 Java 8 或更高版本（需要 keytool 命令，随 JDK/JRE 安装），
-   并确保 Java 的 bin 目录已加入系统 PATH 环境变量。
+   并确保 Java 的 bin 目录已加入系统 PATH 环境变量
+   （工具也会自动搜索 JAVA_HOME、注册表与常见 Java 安装目录）。
 3. 无需安装 Python：本工具已内置 Python 3.11 运行环境与全部依赖库。
 4. Keystore/私钥密码请使用英文、数字与常见 ASCII 符号
    （Java keytool 不支持非 ASCII 密码）。
