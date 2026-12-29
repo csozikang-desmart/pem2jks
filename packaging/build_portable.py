@@ -73,6 +73,8 @@ def _extract_wheels(dst: str) -> None:
 
 def _copy_tk(py_dir: str) -> None:
     """从构建机 Python 安装目录拷贝 Tkinter/Tcl/Tk 运行文件到 embeddable。"""
+    if sys.version_info[:2] != (3, 11):
+        raise SystemExit("需使用 Python 3.11 构建便携包")
     base = sys.base_prefix
     dlls = os.path.join(base, "DLLs")
     for fn in ("_tkinter.pyd", "tcl86t.dll", "tk86t.dll"):
@@ -80,11 +82,14 @@ def _copy_tk(py_dir: str) -> None:
         if not os.path.exists(src):
             raise FileNotFoundError(f"未找到 {src}：构建机需为完整 Python 安装（含 Tcl/Tk）")
         shutil.copy2(src, os.path.join(py_dir, fn))
-    shutil.copytree(os.path.join(base, "tcl"), os.path.join(py_dir, "tcl"),
-                    ignore=shutil.ignore_patterns("__pycache__"))
+    # 仅拷贝运行时需要的 tcl8.6 与 tk8.6，排除 tix8.4.3/nmake/*.lib 等非运行时文件
+    ignore = shutil.ignore_patterns("__pycache__")
+    for sub in ("tcl8.6", "tk8.6"):
+        shutil.copytree(os.path.join(base, "tcl", sub),
+                        os.path.join(py_dir, "tcl", sub), ignore=ignore)
     shutil.copytree(os.path.join(base, "Lib", "tkinter"),
                     os.path.join(py_dir, "Lib", "tkinter"),
-                    ignore=shutil.ignore_patterns("__pycache__"))
+                    ignore=shutil.ignore_patterns("__pycache__", "test"))
 
 
 def main() -> None:

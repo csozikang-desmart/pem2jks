@@ -66,7 +66,7 @@ expat、SQLite、bzip2、xz/lzma 等按各自开源许可分发）详见 python\
 版权：Copyright (c) The Python Cryptographic Authority and individual contributors.
 许可：Apache License 2.0 或 BSD 3-Clause License 双授权
 （SPDX: Apache-2.0 OR BSD-3-Clause），用户可任选其一。
-许可全文见 python\Lib\site-packages\cryptography-48.0.0.dist-info\licensesLICENSE.APACHE 与 LICENSE.BSD。
+许可全文见 python\Lib\site-packages\cryptography-48.0.0.dist-info\licenses\LICENSE.APACHE 与 LICENSE.BSD。
 
 四、cffi 2.0.0
 ------------------------------

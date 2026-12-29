@@ -219,9 +219,14 @@ class MainWindow(tk.Tk):
         self.row_key.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
 
         # 加密私钥的文件密码（默认隐藏）
-        self.keyfile_pass = LineEdit(form, password=True)
-        self.keyfile_pass.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
-        self.keyfile_pass.grid_remove()
+        self._keyfile_row = tk.Frame(form, bg=CARD_BG)
+        Label(self._keyfile_row, text="私钥文件密码", bg=CARD_BG, fg=BLUE,
+              font=(FONT, 9, "bold"), width=12, anchor="w").pack(side="left")
+        self.keyfile_pass = LineEdit(self._keyfile_row, password=True)
+        self.keyfile_pass.pack(side="left", fill="x", expand=True,
+                               padx=(6, 8), ipady=3)
+        self._keyfile_row.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
+        self._keyfile_row.grid_remove()
 
         self.row_ca = FileRow(form, "CA 链（可选）", CA_TYPES)
         self.row_ca.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
@@ -287,6 +292,13 @@ class MainWindow(tk.Tk):
         r = self._row
         self._row += 1
         return r
+
+    def _set_keyfile_visible(self, visible):
+        """显示/隐藏「私钥文件密码」整行（标签 + 输入框）。"""
+        if visible:
+            self._keyfile_row.grid()
+        else:
+            self._keyfile_row.grid_remove()
 
     def _password_row(self, label_text):
         row = tk.Frame(self._form, bg=CARD_BG)
@@ -366,12 +378,14 @@ class MainWindow(tk.Tk):
                 key_pem = self._read(key_path)
                 encrypted = _pem_key_is_encrypted(key_pem)
                 self._keyfile_locked = encrypted
-                self.keyfile_pass.setVisible(encrypted)
+                self._set_keyfile_visible(encrypted)
                 if not encrypted and self.keyfile_pass.text():
                     # 切换为未加密私钥时清空残留旧密码（期间抑制校验回调重入）
                     self._suppress_validate = True
-                    self.keyfile_pass.setText("")
-                    self._suppress_validate = False
+                    try:
+                        self.keyfile_pass.setText("")
+                    finally:
+                        self._suppress_validate = False
                 if encrypted and not self.keyfile_pass.text():
                     self._add_status("私钥文件已加密，请填写「私钥文件密码」后重试", COLOR_WARN)
                 else:
@@ -385,7 +399,7 @@ class MainWindow(tk.Tk):
             except ValueError as e:
                 if "私钥已加密" in str(e):
                     self._keyfile_locked = True
-                    self.keyfile_pass.setVisible(True)
+                    self._set_keyfile_visible(True)
                     self._add_status(str(e), COLOR_WARN)
                 else:
                     errors.append(str(e))
