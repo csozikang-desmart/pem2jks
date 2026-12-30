@@ -292,6 +292,7 @@ class MainWindow(tk.Tk):
             hover_bg=BTN_GREEN_HOVER, pady=6, command=self._open_folder)
         self.btn_open.grid(row=0, column=2, sticky="ew")
         self.btn_open.grid_remove()
+        self._layout_buttons()
 
         # 内容变化即触发实时校验
         for w in (self.row_cert.edit, self.row_key.edit,
@@ -304,6 +305,22 @@ class MainWindow(tk.Tk):
         r = self._row
         self._row += 1
         return r
+
+    def _layout_buttons(self):
+        """按可见按钮重新分配按钮行跨列，避免隐藏按钮留下空列。"""
+        fetch_on = bool(self.btn_fetch.winfo_manager())
+        open_on = bool(self.btn_open.winfo_manager())
+        if fetch_on and open_on:
+            self.btn_generate.grid_configure(column=0, columnspan=1, padx=(0, 8))
+            self.btn_fetch.grid_configure(column=1, columnspan=1, padx=(0, 8))
+        elif fetch_on:  # 仅 btn_open 隐藏：下载按钮占右侧两列
+            self.btn_generate.grid_configure(column=0, columnspan=1, padx=(0, 8))
+            self.btn_fetch.grid_configure(column=1, columnspan=2, padx=0)
+        elif open_on:  # 仅 btn_fetch 隐藏：生成按钮跨前两列
+            self.btn_generate.grid_configure(column=0, columnspan=2, padx=(0, 8))
+            self.btn_open.grid_configure(column=2, columnspan=1)
+        else:  # 只有生成按钮：占满整行
+            self.btn_generate.grid_configure(column=0, columnspan=3, padx=0)
 
     def _set_keyfile_visible(self, visible):
         """显示/隐藏「私钥文件密码」整行（标签 + 输入框）。"""
@@ -432,13 +449,23 @@ class MainWindow(tk.Tk):
         chain_incomplete = False
         if leaf is not None:
             full_pool = list(ca_pool) + list(self._fetched_cas)
-            cr = check_chain(leaf, full_pool)
-            errors.extend(cr.errors)
-            warnings.extend(cr.warnings)
-            if not cr.errors and not cr.warnings:
-                self._add_status(
-                    f"证书链完整（叶子 → 中间 CA → 根，共 {len(cr.chain)} 级）✓", COLOR_OK)
-            chain_incomplete = bool(cr.errors or cr.warnings)
+            if full_pool:
+                # 有 CA 才做链检查（可能阻断生成）
+                cr = check_chain(leaf, full_pool)
+                errors.extend(cr.errors)
+                warnings.extend(cr.warnings)
+                if not cr.errors and not cr.warnings:
+                    self._add_status(
+                        f"证书链完整（叶子 → 中间 CA → 根，共 {len(cr.chain)} 级）✓", COLOR_OK)
+                chain_incomplete = bool(cr.errors or cr.warnings)
+            elif leaf.subject == leaf.issuer:
+                self._add_status("证书链完整（自签名证书）✓", COLOR_OK)
+            else:
+                # 仅叶子证书且未提供 CA：不阻断生成，提示可补充 CA 链或自动下载
+                warnings.append(
+                    "未提供 CA 链（可选）：当前仅含叶子证书，如需完整证书链请选择 "
+                    "CA 链文件或点击「自动下载缺失证书」")
+                chain_incomplete = True
 
         # 密码检查
         storepass = self.store_pass.text()
@@ -448,10 +475,12 @@ class MainWindow(tk.Tk):
         if keypass and keypass != self.key_pass2.text():
             errors.append("私钥密码与确认密码不一致")
 
-        # 链不完整（且未在下载中）时显示「自动下载缺失证书」按钮
-        show_fetch = bool(leaf is not None and chain_incomplete
-                          and not self._fetch_in_progress)
-        self.btn_fetch.setVisible(show_fetch)
+        # 链不完整时显示「自动下载缺失证书」按钮；下载进行中保持可见且禁用
+        if self._fetch_in_progress:
+            self.btn_fetch.setVisible(True)
+        else:
+            self.btn_fetch.setVisible(bool(leaf is not None and chain_incomplete))
+        self._layout_buttons()
 
         for w in warnings:
             self._add_status(w, COLOR_WARN)
@@ -473,22 +502,19 @@ class MainWindow(tk.Tk):
         if not cert_path or self._fetch_in_progress:
             return
         try:
-            leaf = load_certificates(self._read(cert_path))[0]
+            certs = load_certificates(self._read(cert_path))
         except (ValueError, OSError) as e:
             self._add_status(f"无法启动自动下载：{e}", COLOR_ERR)
             return
-        pool = []
-        try:
-            certs = load_certificates(self._read(cert_path))
-            pool.extend(certs[1:])
-        except (ValueError, OSError):
-            pass
+        leaf = certs[0]
+        pool = list(certs[1:])
         if self.row_ca.path():
             try:
                 pool.extend(load_certificates(self._read(self.row_ca.path())))
             except (ValueError, OSError):
                 pass
         pool.extend(self._fetched_cas)
+        ctx = self._fetch_ctx  # 捕获启动时的输入上下文，用于丢弃迟到结果
         self._fetch_in_progress = True
         self.btn_fetch.setEnabled(False)
         self.btn_fetch.configure(text="正在下载…")
@@ -500,14 +526,25 @@ class MainWindow(tk.Tk):
             except Exception as e:  # 兜底，保证回到主线程
                 from src.chain_fetch import FetchResult
                 res = FetchResult(errors=[f"自动下载异常：{e}"])
-            self.after(0, lambda: self._fetch_done(res))
+            try:
+                self.after(0, lambda: self._fetch_done(res, ctx))
+            except (tk.TclError, RuntimeError):
+                pass  # 窗口已销毁：忽略
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _fetch_done(self, res):
-        self._fetch_in_progress = False
+    def _reset_fetch_button(self):
         self.btn_fetch.configure(text="自动下载缺失证书")
         self.btn_fetch.setEnabled(True)
+
+    def _fetch_done(self, res, ctx):
+        self._fetch_in_progress = False
+        if ctx != self._fetch_ctx:
+            # 下载期间输入文件已切换：丢弃旧上下文的迟到结果，仅恢复按钮并按当前输入重算显隐
+            self._reset_fetch_button()
+            self._validate()
+            return
+        self._reset_fetch_button()
         if res.added:
             self._fetched_cas.extend(res.added)
         self._validate()
@@ -558,6 +595,7 @@ class MainWindow(tk.Tk):
         self._add_status(f"生成成功：{out_path}（别名 {alias}）", COLOR_OK)
         self._open_path = os.path.dirname(out_path) or "."
         self.btn_open.setVisible(True)
+        self._layout_buttons()
 
     def _open_folder(self):
         os.startfile(self._open_path)
