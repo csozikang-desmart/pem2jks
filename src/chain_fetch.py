@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ExtensionOID
 
 from src.pem_parser import _cn, check_chain
@@ -72,8 +73,17 @@ def _verify_issuer(child, candidate) -> bool:
         return False
 
 
+def _chain_complete(cr) -> bool:
+    return bool(cr.ok and not cr.errors and not cr.warnings)
+
+
 def complete_chain(leaf_cert, ca_certs, fetch=None, max_steps: int = MAX_AIA_STEPS) -> FetchResult:
-    """从当前链尾沿 AIA 地址逐级向上补齐缺失的中间 CA / 根证书。"""
+    """沿证书 AIA 地址自动补齐缺失的中间 CA / 根证书。
+
+    候选地址顺序：当前链尾证书 → 链中其余证书（交叉签名链场景下链尾证书常无
+    caIssuers，而中间 CA 的 AIA 指向自签名根）。每张下载证书须满足其一才采纳：
+    能签发链尾，或加入后整条链变完整（可绕过交叉签名走另一条路径到自签名根）。
+    """
     if fetch is None:
         fetch = download_certs
     result = FetchResult()
@@ -81,7 +91,7 @@ def complete_chain(leaf_cert, ca_certs, fetch=None, max_steps: int = MAX_AIA_STE
     tried_urls: set[str] = set()
     for _ in range(max_steps):
         cr = check_chain(leaf_cert, pool)
-        if cr.ok and not cr.warnings and not cr.errors:
+        if _chain_complete(cr):
             result.messages.append("证书链已完整，无需补齐")
             break
         chain = cr.chain
@@ -89,40 +99,59 @@ def complete_chain(leaf_cert, ca_certs, fetch=None, max_steps: int = MAX_AIA_STE
         # 链尾已是自签名根（含自签名校验失败场景）则不再向上找
         if tail.subject == tail.issuer:
             break
-        urls = [u for u in aia_ca_issuers(tail) if u not in tried_urls]
+        urls: list[str] = []
+        for c in [tail, *reversed(chain[:-1])]:
+            for u in aia_ca_issuers(c):
+                if u not in tried_urls and u not in urls:
+                    urls.append(u)
         if not urls:
-            # 链尾无 AIA（或缺上级）时回退用叶子证书的 AIA（覆盖只选了叶子证书的场景）
-            if len(chain) == 1:
-                urls = [u for u in aia_ca_issuers(leaf_cert) if u not in tried_urls]
-            if not urls:
-                result.errors.append(
-                    f"无法自动补齐：证书「{_cn(tail)}」没有可用的 AIA 下载地址")
-                break
+            result.errors.append(
+                f"无法自动补齐：证书「{_cn(tail)}」及其上级证书均没有可用的 AIA 下载地址")
+            break
         progress = False
         for url in urls:
-            tried_urls.add(url)
             if len(result.added) >= max_steps:
                 break
+            tried_urls.add(url)
             try:
                 certs = fetch(url)
             except ValueError as e:
                 result.errors.append(str(e))
                 continue
-            matched = next((c for c in certs if _verify_issuer(tail, c)), None)
-            if matched is None:
-                if certs:
+            existing = {c.public_bytes(serialization.Encoding.DER) for c in pool}
+            accepted = None
+            fresh: list = []  # 池中尚不存在的新证书
+            for c in certs:
+                if c.public_bytes(serialization.Encoding.DER) in existing:
+                    continue
+                fresh.append(c)
+                if _verify_issuer(tail, c) or _chain_complete(check_chain(leaf_cert, pool + [c])):
+                    accepted = c
+                    break
+            if accepted is None:
+                if fresh:
                     result.errors.append(
-                        f"下载的证书「{_cn(certs[0])}」无法签发「{_cn(tail)}」，已忽略")
-                else:
+                        f"下载的证书「{_cn(fresh[0])}」（{url}）无法签发「{_cn(tail)}」"
+                        f"也无法补齐证书链，已忽略")
+                elif not certs:
                     result.errors.append(f"下载内容中没有证书（{url}）")
+                # 下载到的证书都已在证书池中：静默跳过，不报错
                 continue
-            pool.append(matched)
-            result.added.append(matched)
-            result.messages.append(f"已自动下载：{_cn(matched)}（来源 {url}）")
+            pool.append(accepted)
+            result.added.append(accepted)
+            result.messages.append(f"已自动下载：{_cn(accepted)}（来源 {url}）")
             progress = True
             break
         if not progress:
             break
-    else:
-        result.errors.append(f"自动补齐超过 {max_steps} 步仍未完成，请手动提供 CA 链")
+    # 收尾复核：恰好用满步数时链已完整则不误报
+    cr = check_chain(leaf_cert, pool)
+    if _chain_complete(cr):
+        if "证书链已完整，无需补齐" not in result.messages:
+            result.messages.append("证书链已完整")
+    elif not result.errors:
+        if result.added:
+            result.errors.append(f"自动补齐超过 {max_steps} 步仍未完成，请手动提供 CA 链")
+        else:
+            result.errors.append("未找到可补齐证书链的缺失证书，请手动提供 CA 链")
     return result

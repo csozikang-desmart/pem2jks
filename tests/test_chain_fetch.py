@@ -118,3 +118,45 @@ def test_complete_chain_already_complete():
     res = complete_chain(leaf, [inter, root], fetch=lambda u: pytest.fail("不应联网"))
     assert res.added == []
     assert any("已完整" in m for m in res.messages)
+
+
+def test_complete_chain_existing_cert_not_reported_as_error():
+    """AIA 下载到的证书已在证书池中：不应误报「无法签发」，但应有明确失败提示。"""
+    leaf, inter, _ = _three_level(aia_inter=None)
+    res = complete_chain(leaf, [inter], fetch=lambda u: [inter])
+    assert res.added == []
+    assert not any("无法签发" in e for e in res.errors)
+    assert res.errors  # 仍应有失败提示
+
+
+def test_complete_chain_cross_signed_uses_intermediate_aia():
+    """交叉签名链：链尾交叉根无 AIA，但中间 CA 的 AIA 指向自签名根，应能补齐。"""
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+
+    real_root, real_root_key = _aia_cert("Root R46")
+    inter, inter_key = _aia_cert("GCC Inter", real_root, real_root_key,
+                                 aia_url="http://a/rootr46.crt")
+    leaf, _ = _aia_cert("cross.example.com", inter, inter_key, ca=False)
+    old_root, old_root_key = _aia_cert("Old Root")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cross_root = (x509.CertificateBuilder()
+                  .subject_name(real_root.subject)          # 与真根同 subject
+                  .issuer_name(old_root.subject)            # 由旧根交叉签发
+                  .public_key(real_root_key.public_key())
+                  .serial_number(x509.random_serial_number())
+                  .not_valid_before(now - datetime.timedelta(days=1))
+                  .not_valid_after(now + datetime.timedelta(days=365))
+                  .add_extension(x509.BasicConstraints(ca=True, path_length=None),
+                                 critical=True)
+                  .sign(old_root_key, hashes.SHA256()))
+
+    cr = check_chain(leaf, [inter, cross_root])
+    assert cr.ok and cr.warnings       # 缺旧根
+    res = complete_chain(leaf, [inter, cross_root],
+                         fetch=lambda u: [real_root])
+    assert res.added == [real_root]
+    cr2 = check_chain(leaf, [inter, cross_root, real_root])
+    assert cr2.ok and not cr2.errors and not cr2.warnings
+    assert any("已自动下载" in m for m in res.messages)
