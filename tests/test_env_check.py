@@ -114,3 +114,17 @@ def test_keytool_command_fallback(monkeypatch):
     monkeypatch.setattr(env_check, "find_bundled_java", lambda: None)
     monkeypatch.setattr(env_check, "find_keytool", lambda: None)
     assert env_check.keytool_command() == ["keytool"]
+
+
+def test_bundled_java_startup_failure_shows_raw_error(monkeypatch):
+    """内置 Java 启动失败时，错误消息应包含原始输出便于诊断。"""
+    monkeypatch.setattr(env_check, "find_bundled_java",
+                        lambda: r"C:\pkg\java\bin\java.exe")
+    monkeypatch.setattr(
+        env_check.subprocess, "run",
+        lambda *a, **k: _fake_proc(b"Error: could not find java.dll\n"))
+    info = check_environment()
+    assert not info.java_ok
+    assert info.java_version == ""
+    assert any("内置 Java 启动失败" in e and "could not find java.dll" in e
+               for e in info.errors), info.errors

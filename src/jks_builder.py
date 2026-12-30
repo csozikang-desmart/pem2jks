@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.serialization import PrivateFormat, pkcs12
 
 from src.env_check import keytool_command
 
-KEYTOOL_TIMEOUT = 60  # 秒
+KEYTOOL_TIMEOUT = 120  # 秒
 
 
 class JksBuildError(Exception):

@@ -100,8 +100,10 @@ def _copy_tk(py_dir: str) -> None:
 def _copy_bundled_jre(build_root: str) -> None:
     """拷贝内置 Java 8 最小运行时（keytool 所需），放到 build_root/java/。
 
-    扁平 JRE 布局：java/bin/java.exe + java/bin/server/jvm.dll + java/bin/msvcr100.dll
-    + java/lib/rt.jar + java/lib/security/ + java/lib/amd64/jvm.cfg。
+    保留 jre 的 bin/ 与 lib/ 相对布局（java.exe 依赖同目录 java.dll / jli.dll 等）。
+    文件集为本机实测的最小闭包：完整 bin/（含 server/jvm.dll、msvcr100.dll）、
+    lib/rt.jar、charsets.jar、resources.jar、jce.jar、jsse.jar、
+    lib/ext/sunjce_provider.jar、lib/security/、lib 下数据文件、amd64/jvm.cfg。
     调用方式：java.exe sun.security.tools.keytool.Main <keytool 参数>。
     """
     jre = os.path.join(JDK8_HOME, "jre")
@@ -109,22 +111,26 @@ def _copy_bundled_jre(build_root: str) -> None:
         raise FileNotFoundError(
             f"未找到 Java 8 安装：{JDK8_HOME}（可用环境变量 PEM2JKS_JDK8_HOME 指定）")
     dst = os.path.join(build_root, "java")
-    os.makedirs(os.path.join(dst, "bin", "server"))
-    os.makedirs(os.path.join(dst, "lib", "amd64"))
-    # jvm.dll 依赖 MSVCR100.dll（VC++ 2010 运行库，老系统未必自带），随 java.exe 同目录携带
-    for src_rel, dst_rel in (
-        (r"bin\java.exe", r"bin\java.exe"),
-        (r"bin\msvcr100.dll", r"bin\msvcr100.dll"),
-        (r"bin\server\jvm.dll", r"bin\server\jvm.dll"),
-        (r"lib\rt.jar", r"lib\rt.jar"),
-        (r"lib\amd64\jvm.cfg", r"lib\amd64\jvm.cfg"),
-    ):
-        src = os.path.join(jre, src_rel)
+    shutil.copytree(os.path.join(jre, "bin"), os.path.join(dst, "bin"))
+    lib_dst = os.path.join(dst, "lib")
+    os.makedirs(os.path.join(lib_dst, "amd64"))
+    os.makedirs(os.path.join(lib_dst, "ext"))
+    for fn in ("rt.jar", "charsets.jar", "resources.jar", "jce.jar", "jsse.jar"):
+        src = os.path.join(jre, "lib", fn)
         if not os.path.exists(src):
             raise FileNotFoundError(f"未找到 {src}")
-        shutil.copy2(src, os.path.join(dst, dst_rel))
+        shutil.copy2(src, os.path.join(lib_dst, fn))
+    shutil.copy2(os.path.join(jre, "lib", "ext", "sunjce_provider.jar"),
+                 os.path.join(lib_dst, "ext", "sunjce_provider.jar"))
+    # lib 下的数据/属性文件（currency.data、calendars.properties、tzdb.dat 等）
+    for fn in os.listdir(os.path.join(jre, "lib")):
+        fp = os.path.join(jre, "lib", fn)
+        if os.path.isfile(fp) and not fn.endswith(".jar"):
+            shutil.copy2(fp, os.path.join(lib_dst, fn))
     shutil.copytree(os.path.join(jre, "lib", "security"),
-                    os.path.join(dst, "lib", "security"))
+                    os.path.join(lib_dst, "security"))
+    shutil.copy2(os.path.join(jre, "lib", "amd64", "jvm.cfg"),
+                 os.path.join(lib_dst, "amd64", "jvm.cfg"))
     for fn in ("LICENSE", "ASSEMBLY_EXCEPTION", "THIRD_PARTY_README"):
         p = os.path.join(JDK8_HOME, fn)
         if os.path.exists(p):

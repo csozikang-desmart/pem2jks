@@ -140,24 +140,31 @@ def java_major(version: str) -> int:
         return 0
 
 
+def _version_check(cmd: list[str], label: str) -> tuple[bool, str, str]:
+    """运行版本命令，返回 (ok, 版本串, 错误消息)。"""
+    try:
+        proc = _run_version(cmd)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, "", f"{label}无法执行，请检查 Java 安装或重新解压本工具"
+    raw = (proc.stdout + proc.stderr).decode("utf-8", errors="replace").strip()
+    ver = parse_java_version(raw)
+    if java_major(ver) >= MIN_JAVA_MAJOR:
+        return True, ver, ""
+    if not ver:
+        return False, "", f"{label}启动失败：{raw[:300] or '无输出'}"
+    return False, ver, f"Java 版本不满足要求：当前 {ver}，需要 Java 8 及以上"
+
+
 def check_environment() -> EnvInfo:
     """检查 Java（优先内置 Java 8，其次系统 keytool）>= 8 与 Python >= 3.9。"""
     info = EnvInfo()
     bundled = find_bundled_java()
     if bundled:
         info.keytool_path = bundled
-        try:
-            proc = _run_version([bundled, "-version"])
-            ver = parse_java_version(
-                (proc.stdout + proc.stderr).decode("utf-8", errors="replace"))
-            info.java_version = ver
-            if java_major(ver) >= MIN_JAVA_MAJOR:
-                info.java_ok = True
-            else:
-                info.errors.append(
-                    f"Java 版本不满足要求：当前 {ver or '未知'}，需要 Java 8 及以上")
-        except (OSError, subprocess.TimeoutExpired):
-            info.errors.append("内置 Java 无法执行，请重新解压本工具")
+        info.java_ok, info.java_version, err = _version_check(
+            [bundled, "-version"], "内置 Java ")
+        if err:
+            info.errors.append(err)
     else:
         kt = find_keytool()
         info.keytool_path = kt or ""
@@ -166,18 +173,10 @@ def check_environment() -> EnvInfo:
                 "未找到 keytool：请安装 Java 8 及以上版本并加入 PATH"
                 "（已搜索 PATH、JAVA_HOME 与常见安装目录）")
         else:
-            try:
-                proc = _run_version([kt, "-J-version"])
-                ver = parse_java_version(
-                    (proc.stdout + proc.stderr).decode("utf-8", errors="replace"))
-                info.java_version = ver
-                if java_major(ver) >= MIN_JAVA_MAJOR:
-                    info.java_ok = True
-                else:
-                    info.errors.append(
-                        f"Java 版本不满足要求：当前 {ver or '未知'}，需要 Java 8 及以上")
-            except (OSError, subprocess.TimeoutExpired):
-                info.errors.append("keytool 无法执行，请检查 Java 安装")
+            info.java_ok, info.java_version, err = _version_check(
+                [kt, "-J-version"], "keytool ")
+            if err:
+                info.errors.append(err)
     info.python_version = sys.version.split()[0]
     info.python_ok = sys.version_info[:2] >= MIN_PYTHON
     if not info.python_ok:
