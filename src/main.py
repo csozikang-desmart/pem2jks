@@ -17,24 +17,35 @@ KEY_TYPES = [("所有文件", "*.*"), ("私钥文件", "*.pem *.key")]
 CA_TYPES = [("所有文件", "*.*"), ("CA 链文件", "*.pem *.crt *.cer")]
 JKS_TYPES = [("JKS Keystore", "*.jks")]
 
-COLOR_OK = "#15803D"
+COLOR_OK = "#1B7A3D"
 COLOR_WARN = "#B45309"
-COLOR_ERR = "#B91C1C"
-COLOR_INFO = "#0F172A"
+COLOR_ERR = "#B42318"
+COLOR_INFO = "#1F2937"
 
-# 蓝白科技感配色
-BG_DEEP = "#0B1F3A"
+# 商务风格配色：藏蓝标题栏 + 浅灰背景 + 白色卡片
+HEADER_START = "#14273F"
+HEADER_END = "#223F60"
+HEADER_LINE = "#2F6DB5"
+SUB_FG = "#AFC4D9"
+BODY_BG = "#E9EEF4"
 CARD_BG = "#FFFFFF"
-ACCENT = "#38BDF8"
-BLUE = "#2563EB"
-BLUE_HOVER = "#1D4ED8"
-ENTRY_BG = "#F1F5F9"
-ENTRY_BORDER = "#CBD5E1"
-BTN_LIGHT = "#E0F2FE"
-BTN_LIGHT_FG = "#0369A1"
-BTN_LIGHT_HOVER = "#BAE6FD"
-BTN_GREEN = "#10B981"
-BTN_GREEN_HOVER = "#059669"
+CARD_BORDER = "#D3DCE6"
+LABEL_FG = "#2C3E50"
+HINT_FG = "#64748B"
+ENTRY_BG = "#FFFFFF"
+ENTRY_READONLY_BG = "#F5F7FA"
+ENTRY_BORDER = "#C3CED9"
+ENTRY_FOCUS = "#2F6DB5"
+PRIMARY_BG = "#1F5C99"
+PRIMARY_HOVER = "#17497B"
+PRIMARY_DISABLED_BG = "#9DB2C6"
+BTN_LIGHT = "#EEF3F8"
+BTN_LIGHT_FG = "#1F5C99"
+BTN_LIGHT_HOVER = "#E0EBF5"
+BTN_LIGHT_BORDER = "#BFD0E0"
+BTN_GREEN = "#2E7D5B"
+BTN_GREEN_HOVER = "#25664A"
+SEP_BG = "#E4EAF1"
 FONT = "Microsoft YaHei UI"
 
 
@@ -48,10 +59,10 @@ def _pem_key_is_encrypted(pem_data: bytes) -> bool:
 
 
 class HeaderBar(tk.Canvas):
-    """深蓝渐变标题栏：标题与副标题同行。"""
+    """藏蓝渐变标题栏：标题与副标题同行，底部一条强调线。"""
 
     def __init__(self, master):
-        super().__init__(master, height=56, bg=BG_DEEP, highlightthickness=0)
+        super().__init__(master, height=64, bg=HEADER_START, highlightthickness=0)
         self._title = "PEM → JKS 证书转换工具"
         self._subtitle = "校验证书与私钥匹配 · 检查证书链完整性 · 私钥密码自定义"
         self.bind("<Configure>", lambda e: self._redraw(e.width, e.height))
@@ -59,8 +70,8 @@ class HeaderBar(tk.Canvas):
     def _redraw(self, width, height):
         self.delete("all")
         steps = max(1, width // 6)
-        r0, g0, b0 = 0x0B, 0x1F, 0x3A
-        r1, g1, b1 = 0x12, 0x3E, 0x6B
+        r0, g0, b0 = 0x14, 0x27, 0x3F
+        r1, g1, b1 = 0x22, 0x3F, 0x60
         for i in range(steps):
             t = i / max(1, steps - 1)
             color = (f"#{int(r0 + (r1 - r0) * t):02x}"
@@ -69,10 +80,11 @@ class HeaderBar(tk.Canvas):
             self.create_rectangle(
                 int(i * width / steps), 0, int((i + 1) * width / steps) + 1, height,
                 outline="", fill=color)
-        self.create_text(22, height // 2, text=self._title, anchor="w",
-                         fill="#FFFFFF", font=(FONT, 15, "bold"))
-        self.create_text(width - 22, height // 2, text=self._subtitle, anchor="e",
-                         fill="#7DD3FC", font=(FONT, 9))
+        self.create_rectangle(0, height - 3, width, height, outline="", fill=HEADER_LINE)
+        self.create_text(24, height // 2 - 1, text=self._title, anchor="w",
+                         fill="#FFFFFF", font=(FONT, 16, "bold"))
+        self.create_text(width - 24, height // 2 - 1, text=self._subtitle, anchor="e",
+                         fill=SUB_FG, font=(FONT, 9))
 
 
 class Label(tk.Label):
@@ -98,11 +110,11 @@ class LineEdit(tk.Entry):
         self.var = tk.StringVar(master)
         super().__init__(
             master, textvariable=self.var,
-            show="*" if password else "",
+            show="•" if password else "",
             bg=ENTRY_BG, fg=COLOR_INFO, relief="flat",
             highlightthickness=1, highlightbackground=ENTRY_BORDER,
-            highlightcolor=ACCENT, insertbackground=COLOR_INFO,
-            readonlybackground=ENTRY_BG, font=(FONT, 9), **kw)
+            highlightcolor=ENTRY_FOCUS, insertbackground=COLOR_INFO,
+            readonlybackground=ENTRY_READONLY_BG, font=(FONT, 10), **kw)
         if readonly:
             self.configure(state="readonly")
 
@@ -128,7 +140,7 @@ class Button(tk.Button):
     def __init__(self, master, hover_bg=None, **kw):
         self._normal_bg = kw.get("bg")
         self._hover_bg = hover_bg
-        kw.setdefault("font", (FONT, 9))
+        kw.setdefault("font", (FONT, 10))
         super().__init__(master, relief="flat", bd=0, cursor="hand2", **kw)
         if hover_bg:
             self.bind("<Enter>", self._on_enter)
@@ -162,14 +174,15 @@ class FileRow(tk.Frame):
         super().__init__(master, bg=CARD_BG)
         self.file_types = file_types
         self.save_mode = save_mode
-        Label(self, text=title, bg=CARD_BG, fg=BLUE, font=(FONT, 9, "bold"),
-              width=12, anchor="w").pack(side="left")
+        Label(self, text=title, bg=CARD_BG, fg=LABEL_FG, font=(FONT, 10),
+              width=14, anchor="w").pack(side="left")
         self.edit = LineEdit(self, readonly=True)
-        self.edit.pack(side="left", fill="x", expand=True, padx=(6, 8), ipady=3)
+        self.edit.pack(side="left", fill="x", expand=True, padx=(6, 8), ipady=4)
         Button(self, text="浏览…", bg=BTN_LIGHT, fg=BTN_LIGHT_FG,
                activebackground=BTN_LIGHT_HOVER, activeforeground=BTN_LIGHT_FG,
-               hover_bg=BTN_LIGHT_HOVER, padx=12, pady=1,
-               command=self._browse).pack(side="right")
+               hover_bg=BTN_LIGHT_HOVER, highlightthickness=1,
+               highlightbackground=BTN_LIGHT_BORDER, highlightcolor=BTN_LIGHT_BORDER,
+               padx=14, pady=3, command=self._browse).pack(side="right")
 
     def _browse(self):
         if self.save_mode:
@@ -190,9 +203,9 @@ class MainWindow(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("PEM → JKS 证书转换工具")
-        self.geometry("780x560")
-        self.minsize(700, 480)
-        self.configure(bg=BG_DEEP)
+        self.geometry("820x620")
+        self.minsize(760, 560)
+        self.configure(bg=BODY_BG)
         self._status_labels = []
         self._default_alias = ""
         self._keyfile_locked = False
@@ -208,9 +221,9 @@ class MainWindow(tk.Tk):
     # ---------- UI 构建 ----------
     def _build_ui(self):
         HeaderBar(self).pack(fill="x")
-        card = tk.Frame(self, bg=CARD_BG, highlightbackground=ACCENT,
+        card = tk.Frame(self, bg=CARD_BG, highlightbackground=CARD_BORDER,
                         highlightthickness=1)
-        card.pack(fill="both", expand=True, padx=22, pady=(10, 14))
+        card.pack(fill="both", expand=True, padx=20, pady=(12, 16))
         form = tk.Frame(card, bg=CARD_BG)
         form.pack(fill="both", expand=True, padx=16, pady=12)
         form.columnconfigure(0, weight=1)
@@ -225,19 +238,19 @@ class MainWindow(tk.Tk):
 
         # 加密私钥的文件密码（默认隐藏）
         self._keyfile_row = tk.Frame(form, bg=CARD_BG)
-        Label(self._keyfile_row, text="私钥文件密码", bg=CARD_BG, fg=BLUE,
-              font=(FONT, 9, "bold"), width=12, anchor="w").pack(side="left")
+        Label(self._keyfile_row, text="私钥文件密码", bg=CARD_BG, fg=LABEL_FG,
+              font=(FONT, 10), width=14, anchor="w").pack(side="left")
         self.keyfile_pass = LineEdit(self._keyfile_row, password=True)
         self.keyfile_pass.pack(side="left", fill="x", expand=True,
-                               padx=(6, 8), ipady=3)
+                               padx=(6, 8), ipady=4)
         self._keyfile_row.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
         self._keyfile_row.grid_remove()
 
         self.row_ca = FileRow(form, "CA 链（可选）", CA_TYPES)
         self.row_ca.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
 
-        sep = tk.Frame(form, bg="#DBEAFE", height=1)
-        sep.grid(row=self._next_row(), column=0, sticky="ew", pady=4)
+        sep = tk.Frame(form, bg=SEP_BG, height=1)
+        sep.grid(row=self._next_row(), column=0, sticky="ew", pady=6)
 
         grid_row = tk.Frame(form, bg=CARD_BG)
         grid_row.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
@@ -246,10 +259,10 @@ class MainWindow(tk.Tk):
 
         left = tk.Frame(grid_row, bg=CARD_BG)
         left.grid(row=0, column=0, sticky="ew", padx=(0, 10))
-        Label(left, text="别名 Alias", bg=CARD_BG, fg=BLUE, font=(FONT, 9, "bold"),
-              width=12, anchor="w").pack(side="left")
+        Label(left, text="别名 Alias", bg=CARD_BG, fg=LABEL_FG, font=(FONT, 10),
+              width=14, anchor="w").pack(side="left")
         self.alias_edit = LineEdit(left)
-        self.alias_edit.pack(side="left", fill="x", expand=True, ipady=3)
+        self.alias_edit.pack(side="left", fill="x", expand=True, ipady=4)
 
         self.row_out = FileRow(grid_row, "输出路径", JKS_TYPES, save_mode=True)
         self.row_out.grid(row=0, column=1, sticky="ew")
@@ -257,39 +270,47 @@ class MainWindow(tk.Tk):
         store_row, self.store_pass, self.store_pass2 = self._password_row("Keystore 密码")
         store_row.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
 
-        key_row, self.key_pass, self.key_pass2 = self._password_row(
-            "私钥密码（留空同 Keystore）")
+        key_row, self.key_pass, self.key_pass2 = self._password_row("私钥密码")
         key_row.grid(row=self._next_row(), column=0, sticky="ew", pady=3)
 
-        self.env_label = Label(form, bg=CARD_BG, fg=COLOR_OK, font=(FONT, 8),
-                               anchor="w", justify="left", wraplength=700)
+        hint = Label(form, bg=CARD_BG, fg=HINT_FG, font=(FONT, 9),
+                     text="注：两个密码框依次为「密码」「确认密码」；私钥密码留空则与 Keystore 密码一致"
+                          "（密码请使用英文、数字与常见 ASCII 符号）",
+                     anchor="w", justify="left")
+        hint.grid(row=self._next_row(), column=0, sticky="ew", pady=(0, 2))
+
+        self.env_label = Label(form, bg=CARD_BG, fg=COLOR_OK, font=(FONT, 9),
+                               anchor="w", justify="left", wraplength=740)
         self.env_label.grid(row=self._next_row(), column=0, sticky="ew", pady=(4, 0))
 
         self.status_box = tk.Frame(form, bg=CARD_BG)
         self.status_box.grid(row=self._next_row(), column=0, sticky="ew", pady=(2, 0))
 
         btn_row = tk.Frame(form, bg=CARD_BG)
-        btn_row.grid(row=self._next_row(), column=0, sticky="ew", pady=(8, 0))
+        btn_row.grid(row=self._next_row(), column=0, sticky="ew", pady=(10, 0))
         btn_row.columnconfigure(0, weight=2)
         btn_row.columnconfigure(1, weight=1)
         btn_row.columnconfigure(2, weight=1)
         self.btn_generate = Button(
-            btn_row, text="校验并生成 JKS", bg=BLUE, fg="#FFFFFF",
-            activebackground=BLUE_HOVER, activeforeground="#FFFFFF",
-            hover_bg=BLUE_HOVER, font=(FONT, 11, "bold"), pady=6,
-            disabledforeground="#E2E8F0", state="disabled",
+            btn_row, text="校验并生成 JKS", bg=PRIMARY_BG, fg="#FFFFFF",
+            activebackground=PRIMARY_HOVER, activeforeground="#FFFFFF",
+            hover_bg=PRIMARY_HOVER, font=(FONT, 11, "bold"), pady=8,
+            disabledforeground="#EEF3F8", state="disabled",
             command=self._generate)
         self.btn_generate.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         self.btn_fetch = Button(
             btn_row, text="自动下载缺失证书", bg=BTN_LIGHT, fg=BTN_LIGHT_FG,
             activebackground=BTN_LIGHT_HOVER, activeforeground=BTN_LIGHT_FG,
-            hover_bg=BTN_LIGHT_HOVER, pady=6, command=self._fetch_missing)
+            hover_bg=BTN_LIGHT_HOVER, highlightthickness=1,
+            highlightbackground=BTN_LIGHT_BORDER, highlightcolor=BTN_LIGHT_BORDER,
+            font=(FONT, 10), pady=8, command=self._fetch_missing)
         self.btn_fetch.grid(row=0, column=1, sticky="ew", padx=(0, 8))
         self.btn_fetch.grid_remove()
         self.btn_open = Button(
             btn_row, text="打开所在文件夹", bg=BTN_GREEN, fg="#FFFFFF",
             activebackground=BTN_GREEN_HOVER, activeforeground="#FFFFFF",
-            hover_bg=BTN_GREEN_HOVER, pady=6, command=self._open_folder)
+            hover_bg=BTN_GREEN_HOVER, font=(FONT, 10), pady=8,
+            command=self._open_folder)
         self.btn_open.grid(row=0, column=2, sticky="ew")
         self.btn_open.grid_remove()
         self._layout_buttons()
@@ -333,12 +354,12 @@ class MainWindow(tk.Tk):
         row = tk.Frame(self._form, bg=CARD_BG)
         row.columnconfigure(1, weight=1)
         row.columnconfigure(2, weight=1)
-        Label(row, text=label_text, bg=CARD_BG, fg=BLUE, font=(FONT, 9, "bold"),
-              width=24, anchor="w").grid(row=0, column=0, sticky="w")
+        Label(row, text=label_text, bg=CARD_BG, fg=LABEL_FG, font=(FONT, 10),
+              width=14, anchor="w").grid(row=0, column=0, sticky="w")
         p1 = LineEdit(row, password=True)
-        p1.grid(row=0, column=1, sticky="ew", padx=(0, 8), ipady=3)
+        p1.grid(row=0, column=1, sticky="ew", padx=(0, 8), ipady=4)
         p2 = LineEdit(row, password=True)
-        p2.grid(row=0, column=2, sticky="ew", ipady=3)
+        p2.grid(row=0, column=2, sticky="ew", ipady=4)
         return row, p1, p2
 
     def _on_change(self, *_):
@@ -367,8 +388,8 @@ class MainWindow(tk.Tk):
         self._status_labels.clear()
 
     def _add_status(self, text, color):
-        lab = Label(self.status_box, bg=CARD_BG, fg=color, font=(FONT, 9),
-                    text=text, anchor="w", justify="left", wraplength=700)
+        lab = Label(self.status_box, bg=CARD_BG, fg=color, font=(FONT, 10),
+                    text=text, anchor="w", justify="left", wraplength=740)
         lab.pack(anchor="w", fill="x")
         self._status_labels.append(lab)
 
