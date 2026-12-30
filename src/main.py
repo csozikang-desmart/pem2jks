@@ -10,9 +10,9 @@ from src.jks_builder import JksBuildError, build_jks
 from src.pem_parser import (
     cert_display, check_chain, key_matches_cert, load_certificates, load_private_key)
 
-CERT_TYPES = [("证书文件", "*.pem *.crt *.cer"), ("所有文件", "*.*")]
-KEY_TYPES = [("私钥文件", "*.pem *.key"), ("所有文件", "*.*")]
-CA_TYPES = [("CA 链文件", "*.pem"), ("所有文件", "*.*")]
+CERT_TYPES = [("所有文件", "*.*"), ("证书文件", "*.pem *.crt *.cer")]
+KEY_TYPES = [("所有文件", "*.*"), ("私钥文件", "*.pem *.key")]
+CA_TYPES = [("所有文件", "*.*"), ("CA 链文件", "*.pem *.crt *.cer")]
 JKS_TYPES = [("JKS Keystore", "*.jks")]
 
 COLOR_OK = "#15803D"
