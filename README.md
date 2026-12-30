@@ -25,7 +25,9 @@
 
 ## 便携版（客户交付）
 
-便携包 `dist/pem2jks-portable.zip` 已内置：
+**下载地址**：[Releases 页面](https://github.com/csozikang-desmart/pem2jks/releases/latest) → 下载 `pem2jks-portable.zip`（约 50 MB）。
+
+便携包已内置：
 
 - Python 3.11 embeddable 运行时与全部依赖库（cryptography / cffi / pycparser、Tcl/Tk）；
 - Java 8 最小运行时（keytool 所需，OpenJDK 8u332）。
