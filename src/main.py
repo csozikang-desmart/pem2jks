@@ -1,10 +1,12 @@
 """PEM → JKS 证书转换工具 主界面（Tkinter，Python 标准库，无第三方 GUI 依赖）。"""
 import os
+import threading
 import tkinter as tk
 from tkinter import filedialog
 
 from cryptography.hazmat.primitives import serialization
 
+from src.chain_fetch import complete_chain
 from src.env_check import check_environment
 from src.jks_builder import JksBuildError, build_jks
 from src.pem_parser import (
@@ -195,6 +197,9 @@ class MainWindow(tk.Tk):
         self._default_alias = ""
         self._keyfile_locked = False
         self._suppress_validate = False
+        self._fetched_cas = []        # AIA 自动下载补齐的证书（内存）
+        self._fetch_in_progress = False
+        self._fetch_ctx = None        # 触发下载时的 (cert_path, key_path, ca_path)
         self._build_ui()
         self._env = check_environment()
         self._env_ok = self._env.java_ok and self._env.python_ok
@@ -267,6 +272,7 @@ class MainWindow(tk.Tk):
         btn_row.grid(row=self._next_row(), column=0, sticky="ew", pady=(8, 0))
         btn_row.columnconfigure(0, weight=2)
         btn_row.columnconfigure(1, weight=1)
+        btn_row.columnconfigure(2, weight=1)
         self.btn_generate = Button(
             btn_row, text="校验并生成 JKS", bg=BLUE, fg="#FFFFFF",
             activebackground=BLUE_HOVER, activeforeground="#FFFFFF",
@@ -274,11 +280,17 @@ class MainWindow(tk.Tk):
             disabledforeground="#E2E8F0", state="disabled",
             command=self._generate)
         self.btn_generate.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.btn_fetch = Button(
+            btn_row, text="自动下载缺失证书", bg=BTN_LIGHT, fg=BTN_LIGHT_FG,
+            activebackground=BTN_LIGHT_HOVER, activeforeground=BTN_LIGHT_FG,
+            hover_bg=BTN_LIGHT_HOVER, pady=6, command=self._fetch_missing)
+        self.btn_fetch.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        self.btn_fetch.grid_remove()
         self.btn_open = Button(
             btn_row, text="打开所在文件夹", bg=BTN_GREEN, fg="#FFFFFF",
             activebackground=BTN_GREEN_HOVER, activeforeground="#FFFFFF",
             hover_bg=BTN_GREEN_HOVER, pady=6, command=self._open_folder)
-        self.btn_open.grid(row=0, column=1, sticky="ew")
+        self.btn_open.grid(row=0, column=2, sticky="ew")
         self.btn_open.grid_remove()
 
         # 内容变化即触发实时校验
@@ -356,6 +368,11 @@ class MainWindow(tk.Tk):
         cert_path = self.row_cert.path()
         key_path = self.row_key.path()
         ca_path = self.row_ca.path()
+        ctx = (cert_path, key_path, ca_path)
+        if ctx != self._fetch_ctx:
+            # 输入文件变化：清空上一次自动下载的证书
+            self._fetch_ctx = ctx
+            self._fetched_cas = []
 
         if cert_path:
             try:
@@ -412,13 +429,16 @@ class MainWindow(tk.Tk):
             except (ValueError, OSError) as e:
                 errors.append(f"CA 链文件解析失败：{e}")
 
-        if ca_pool and leaf is not None:
-            cr = check_chain(leaf, ca_pool)
+        chain_incomplete = False
+        if leaf is not None:
+            full_pool = list(ca_pool) + list(self._fetched_cas)
+            cr = check_chain(leaf, full_pool)
             errors.extend(cr.errors)
             warnings.extend(cr.warnings)
             if not cr.errors and not cr.warnings:
                 self._add_status(
                     f"证书链完整（叶子 → 中间 CA → 根，共 {len(cr.chain)} 级）✓", COLOR_OK)
+            chain_incomplete = bool(cr.errors or cr.warnings)
 
         # 密码检查
         storepass = self.store_pass.text()
@@ -428,10 +448,17 @@ class MainWindow(tk.Tk):
         if keypass and keypass != self.key_pass2.text():
             errors.append("私钥密码与确认密码不一致")
 
+        # 链不完整（且未在下载中）时显示「自动下载缺失证书」按钮
+        show_fetch = bool(leaf is not None and chain_incomplete
+                          and not self._fetch_in_progress)
+        self.btn_fetch.setVisible(show_fetch)
+
         for w in warnings:
             self._add_status(w, COLOR_WARN)
         for e in errors:
             self._add_status(e, COLOR_ERR)
+        for c in self._fetched_cas:
+            self._add_status(f"已自动下载补齐：{c.subject.rfc4514_string()}", COLOR_OK)
 
         ready = bool(cert_pem and key_pem and not errors
                      and bool(storepass) and storepass == self.store_pass2.text()
@@ -439,6 +466,56 @@ class MainWindow(tk.Tk):
                      and (not self._keyfile_locked or bool(self.keyfile_pass.text()))
                      and self._env_ok)
         self.btn_generate.setEnabled(ready)
+
+    # ---------- 自动下载缺失证书 ----------
+    def _fetch_missing(self):
+        cert_path = self.row_cert.path()
+        if not cert_path or self._fetch_in_progress:
+            return
+        try:
+            leaf = load_certificates(self._read(cert_path))[0]
+        except (ValueError, OSError) as e:
+            self._add_status(f"无法启动自动下载：{e}", COLOR_ERR)
+            return
+        pool = []
+        try:
+            certs = load_certificates(self._read(cert_path))
+            pool.extend(certs[1:])
+        except (ValueError, OSError):
+            pass
+        if self.row_ca.path():
+            try:
+                pool.extend(load_certificates(self._read(self.row_ca.path())))
+            except (ValueError, OSError):
+                pass
+        pool.extend(self._fetched_cas)
+        self._fetch_in_progress = True
+        self.btn_fetch.setEnabled(False)
+        self.btn_fetch.configure(text="正在下载…")
+        self.update_idletasks()
+
+        def worker():
+            try:
+                res = complete_chain(leaf, pool)
+            except Exception as e:  # 兜底，保证回到主线程
+                from src.chain_fetch import FetchResult
+                res = FetchResult(errors=[f"自动下载异常：{e}"])
+            self.after(0, lambda: self._fetch_done(res))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _fetch_done(self, res):
+        self._fetch_in_progress = False
+        self.btn_fetch.configure(text="自动下载缺失证书")
+        self.btn_fetch.setEnabled(True)
+        if res.added:
+            self._fetched_cas.extend(res.added)
+        self._validate()
+        # 把下载过程消息追加到状态区（_validate 会重建状态区，故在其后追加）
+        for m in res.messages:
+            self._add_status(m, COLOR_OK)
+        for e in res.errors:
+            self._add_status(e, COLOR_ERR)
 
     # ---------- 生成 ----------
     def _generate(self):
@@ -468,6 +545,8 @@ class MainWindow(tk.Tk):
                 c.public_bytes(serialization.Encoding.PEM) for c in cert_all[1:])
             if self.row_ca.path():
                 ca_pem += self._read(self.row_ca.path())
+            for c in self._fetched_cas:
+                ca_pem += c.public_bytes(serialization.Encoding.PEM)
             build_jks(self._read(self.row_cert.path()), key_pem,
                       ca_pem or None, alias, storepass, keypass, out_path)
         except (JksBuildError, ValueError, OSError) as e:

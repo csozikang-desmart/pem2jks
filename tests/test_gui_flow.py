@@ -116,3 +116,52 @@ def test_env_failure_blocks_generate(chain_pems, monkeypatch, tmp_path):
         assert not w.btn_generate.isEnabled()
     finally:
         w.destroy()
+
+
+# ---- AIA 自动补齐 GUI 集成 ----
+def test_fetch_button_appears_when_chain_incomplete_and_fetches(monkeypatch, tmp_path):
+    """缺根时显示「自动下载缺失证书」按钮；点击后（假下载）链变完整、按钮隐藏。"""
+    from test_chain_fetch import _aia_cert
+    from src.chain_fetch import FetchResult
+
+    root_cert, root_key = _aia_cert("Root CA")
+    int_cert, int_key = _aia_cert("Inter CA", root_cert, root_key)
+    leaf_cert, leaf_key = _aia_cert("fetch.example.com", int_cert, int_key,
+                                    ca=False, aia_url="http://a/root.crt")
+    cert = tmp_path / "cert.pem"
+    cert.write_bytes(_cert_pem(leaf_cert) + _cert_pem(int_cert))
+    key = tmp_path / "key.pem"
+    key.write_bytes(_key_pem(leaf_key))
+
+    def fake_complete(leaf, pool, **kw):
+        return FetchResult(added=[root_cert], messages=["已自动下载：Root CA（来源 http://a/root.crt）"])
+
+    monkeypatch.setattr("src.main.complete_chain", fake_complete)
+    w = _new_window()
+    try:
+        _set_path(w.row_cert.edit, cert)
+        _set_path(w.row_key.edit, key)
+        w.store_pass.setText("storepass1")
+        w.store_pass2.setText("storepass1")
+        assert w.btn_fetch.winfo_manager() == "grid"  # 缺根 → 按钮可见
+        w._fetch_missing()
+
+        # 后台线程通过 after(0, ...) 回主线程，需要真实的 Tk 主循环才能执行回调
+        def _poll():
+            if not w._fetch_in_progress:
+                w.quit()
+            else:
+                w.after(50, _poll)
+
+        w.after(50, _poll)
+        timeout_id = w.after(15000, w.quit)  # 安全超时
+        w.mainloop()
+        w.after_cancel(timeout_id)
+        assert not w._fetch_in_progress
+        texts = [l.text() for l in w._status_labels]
+        assert any("证书链完整" in t for t in texts), texts
+        assert any("已自动下载" in t for t in texts), texts
+        assert w.btn_fetch.winfo_manager() == ""
+        assert w.btn_generate.isEnabled()
+    finally:
+        w.destroy()
